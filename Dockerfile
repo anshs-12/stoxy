@@ -9,10 +9,10 @@ FROM  maven:3.9-eclipse-temurin-21 AS builder
 WORKDIR /stoxyFinance
 
 COPY pom.xml pom.xml
-
 RUN mvn dependency:resolve
 
 COPY src /stoxyFinance/src
+COPY .git .git
 
 RUN mvn clean -DskipTests package
 
