@@ -1,6 +1,10 @@
 import { useEffect, useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { indexApi, tickerApi } from '../../lib/api';
+import { marketSocket } from '../../lib/marketSocket';
+import { getPrevClose } from '../../lib/prevClose';
+import { usePrevCloseFix } from '../../hooks/usePrevCloseFix';
+import { useCoalescedTicks } from '../../hooks/useCoalescedTicks';
 import { fmt, getChangeColor, isMarketOpen } from '../../lib/utils';
 import type { IndexSearchResult } from '../../types';
 
@@ -9,6 +13,7 @@ interface TickerItem {
   symbol: string;        // display name
   price: string;
   ltp: number | null;
+  cp: number | null;
   pChange: number;
 }
 
@@ -20,9 +25,37 @@ export const MarketTicker = () => {
   const [items, setItems] = useState<TickerItem[]>([]);
   const [paused, setPaused] = useState(false);
 
+  // Keep a ref to the discovered indices so the tick listener can update them
+  const foundRef = useRef<IndexSearchResult[]>([]);
+  // itemsRef mirrors state so the tick listener closure always has fresh data
+  const itemsRef = useRef<TickerItem[]>([]);
+  itemsRef.current = items;
+
+  const pushTick = useCoalescedTicks((batch) => {
+    setItems(prev => {
+      let changed = false;
+      const next = prev.map(item => {
+        const msg = batch.get(item.key);
+        if (!msg || msg.ltp == null) return item;
+        const ltp = msg.ltp;
+        changed = true;
+        return {
+          ...item,
+          ltp,
+          price: fmt(ltp),
+          cp: msg.cp ?? item.cp,
+          pChange:
+            msg.cp != null && msg.cp > 0
+              ? ((ltp - msg.cp) / msg.cp) * 100
+              : item.pChange,
+        };
+      });
+      return changed ? next : prev;
+    });
+  });
+
   useEffect(() => {
     let cancelled = false;
-    let intervalId: ReturnType<typeof setInterval>;
 
     const discover = async (): Promise<IndexSearchResult[]> => {
       const seen = new Set<string>();
@@ -43,53 +76,94 @@ export const MarketTicker = () => {
       return found;
     };
 
-    const fetchPrices = async (found: IndexSearchResult[]) => {
-      if (cancelled || found.length === 0) return;
-      try {
-        const keys = found.map(i => i.instrumentKey);
-        const r = await tickerApi.getLtpc(keys);
-        const liveMap = r.data ?? {};
-
-        const live: TickerItem[] = found.map(item => {
-          const tick = liveMap[item.instrumentKey];
-          const ltp = tick?.ltp ?? null;
-          const cp = tick?.cp ?? null;
-          const pChange =
-            ltp != null && cp != null && cp > 0
-              ? ((ltp - cp) / cp) * 100
-              : 0;
-          return {
-            key: item.instrumentKey,
-            symbol: item.indexName,
-            price: ltp != null ? fmt(ltp) : '—',
-            ltp,
-            pChange,
-          };
-        });
-        if (!cancelled) setItems(live);
-      } catch {
-        // silent — decorative ticker
-      }
-    };
-
     const init = async () => {
       try {
         const found = await discover();
-        if (cancelled) return;
-        await fetchPrices(found);
-        // Poll live prices every 30s — pass found array to closure
-        intervalId = setInterval(() => fetchPrices(found), 30_000);
+        if (cancelled || found.length === 0) return;
+        foundRef.current = found;
+
+        // ── Step 1: REST snapshot ──
+        try {
+          const keys = found.map(i => i.instrumentKey);
+          const r = await tickerApi.getLtpc(keys);
+          const liveMap = r.data ?? {};
+
+          if (!cancelled) {
+            const initial: TickerItem[] = found.map(item => {
+              const tick = liveMap[item.instrumentKey];
+              const ltp = tick?.ltp ?? null;
+              const cp = tick?.cp ?? null;
+              const prevClose = getPrevClose(item.instrumentKey, cp, ltp);
+              const pChange =
+                ltp != null && prevClose != null && prevClose > 0
+                  ? ((ltp - prevClose) / prevClose) * 100
+                  : 0;
+              return {
+                key: item.instrumentKey,
+                symbol: item.indexName,
+                price: ltp != null ? fmt(ltp) : '—',
+                ltp,
+                cp,
+                pChange,
+              };
+            });
+            setItems(initial);
+          }
+        } catch {
+          // non-fatal — ticker bar is decorative; show names without prices
+          if (!cancelled) {
+            setItems(found.map(item => ({
+              key: item.instrumentKey,
+              symbol: item.indexName,
+              price: '—',
+              ltp: null,
+              cp: null,
+              pChange: 0,
+            })));
+          }
+        }
+
+        // ── Step 2: WebSocket subscription (ltpc mode for indices) ──
+        if (!cancelled) {
+          const keys = found.map(i => i.instrumentKey);
+
+          // Subscribe returns unsubscribe — stored in cleanup below
+          const wsUnsub = marketSocket.subscribe(keys, 'ltpc');
+          const tickUnsub = marketSocket.addTickListener(pushTick);
+
+          // Return combined cleanup
+          return () => {
+            wsUnsub();
+            tickUnsub();
+          };
+        }
       } catch {
-        // completely silent
+        // completely silent — ticker bar failure is non-critical
       }
     };
 
-    init();
+    let cleanup: (() => void) | undefined;
+    init().then(fn => { cleanup = fn; });
+
     return () => {
       cancelled = true;
-      clearInterval(intervalId);
+      cleanup?.();
     };
-  }, []);
+  }, [pushTick]);
+
+  // ── Previous-close repair: fills stale cp (cp == ltp on closed days)
+  // from candle history once per day, then patches pChange. ──
+  usePrevCloseFix(
+    items,
+    setItems,
+    i => i.key,
+    i => ({ cp: i.cp, ltp: i.ltp }),
+    (item, prevClose) => ({
+      ...item,
+      cp: prevClose,
+      pChange: item.ltp != null && prevClose > 0 ? ((item.ltp - prevClose) / prevClose) * 100 : 0,
+    })
+  );
 
   if (items.length === 0) return null;
 
@@ -132,7 +206,7 @@ export const MarketTicker = () => {
               </span>
               <span className="text-primary font-semibold">{item.price}</span>
               <span className={`font-semibold ${getChangeColor(item.pChange)}`}>
-                {isUp ? '+' : ''}{item.pChange.toFixed(2)}%
+                {item.pChange >= 0 ? '+' : ''}{item.pChange.toFixed(2)}%
               </span>
 
               {/* Separator */}

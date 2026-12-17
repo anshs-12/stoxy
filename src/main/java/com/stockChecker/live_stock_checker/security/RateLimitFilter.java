@@ -46,6 +46,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
         // your 429 error logics here
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setStatus(429);
+        response.setHeader("Retry-After", "3");
 
         ApiErrorResponse apiErrorResponse = ApiErrorResponse.builder()
                 .success(false)

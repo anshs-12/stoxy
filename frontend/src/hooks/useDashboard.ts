@@ -1,10 +1,28 @@
 import { useState, useEffect, useCallback } from 'react';
 import { indexApi, tickerApi } from '../lib/api';
+import { marketSocket } from '../lib/marketSocket';
+import { getPrevClose } from '../lib/prevClose';
+import { usePrevCloseFix, recomputeChange } from './usePrevCloseFix';
+import { useCoalescedTicks } from './useCoalescedTicks';
 import type { IndexSearchResult, LtpcData } from '../types';
 
 // Queries to bootstrap the dashboard indices — use the search endpoint
-// to discover instrument keys dynamically, then poll ticker for live prices.
-const INDEX_QUERIES = ['NIFTY 50', 'NIFTY BANK', 'SENSEX'];
+// to discover instrument keys dynamically, then fetch an initial REST
+// snapshot and subscribe to WebSocket ltpc updates.
+const INDEX_QUERIES = [
+  'NIFTY 50', 'NIFTY 100', 'NIFTY 200', 'NIFTY 500',
+  'NIFTY BANK', 'NIFTY AUTO', 'NIFTY FINANCIAL SERVICES', 'NIFTY FMCG',
+  'NIFTY IT', 'NIFTY MEDIA', 'NIFTY METAL', 'NIFTY PHARMA',
+  'NIFTY PSU BANK', 'NIFTY PRIVATE BANK', 'NIFTY REALTY',
+  'NIFTY ENERGY', 'NIFTY INFRASTRUCTURE', 'NIFTY COMMODITIES',
+  'SENSEX 50', 'SENSEX',
+];
+
+// Index discovery (20 search calls) is stable for a session — cache it so
+// navigating back to the dashboard doesn't refetch every index again.
+const DISCOVERY_TTL_MS = 30 * 60_000;
+let discoveryCache: { at: number; items: IndexSearchResult[] } | null = null;
+let discoveryInFlight: Promise<IndexSearchResult[]> | null = null;
 
 export interface DashboardIndex {
   indexName: string;
@@ -25,28 +43,43 @@ export const useDashboard = () => {
 
   // Step 1: search for indices to get their instrument keys
   const discoverIndices = useCallback(async (): Promise<IndexSearchResult[]> => {
-    const seen = new Set<string>();
-    const found: IndexSearchResult[] = [];
+    if (discoveryCache && Date.now() - discoveryCache.at < DISCOVERY_TTL_MS) {
+      return discoveryCache.items;
+    }
+    if (discoveryInFlight) return discoveryInFlight;
 
-    const results = await Promise.allSettled(
-      INDEX_QUERIES.map(q => indexApi.search(q))
-    );
+    discoveryInFlight = (async () => {
+      const seen = new Set<string>();
+      const found: IndexSearchResult[] = [];
 
-    for (const r of results) {
-      if (r.status === 'fulfilled') {
-        const list = r.value.data.indexSearchDTOList ?? [];
-        for (const item of list) {
-          if (!seen.has(item.instrumentKey)) {
-            seen.add(item.instrumentKey);
-            found.push(item);
+      const results = await Promise.allSettled(
+        INDEX_QUERIES.map(q => indexApi.search(q))
+      );
+
+      for (const r of results) {
+        if (r.status === 'fulfilled') {
+          const list = r.value.data.indexSearchDTOList ?? [];
+          for (const item of list) {
+            if (!seen.has(item.instrumentKey)) {
+              seen.add(item.instrumentKey);
+              found.push(item);
+            }
           }
         }
       }
+
+      discoveryCache = { at: Date.now(), items: found };
+      return found;
+    })();
+
+    try {
+      return await discoveryInFlight;
+    } finally {
+      discoveryInFlight = null;
     }
-    return found;
   }, []);
 
-  // Step 2: fetch live prices for the discovered instrument keys
+  // Step 2: fetch initial REST snapshot for discovered instrument keys
   const fetchLivePrices = useCallback(
     async (keys: string[]): Promise<Record<string, LtpcData>> => {
       if (keys.length === 0) return {};
@@ -79,9 +112,10 @@ export const useDashboard = () => {
         const live = liveMap[item.instrumentKey];
         const ltp = live?.ltp ?? null;
         const cp = live?.cp ?? null;
-        const change = ltp != null && cp != null ? ltp - cp : null;
-        const pChange = cp != null && cp > 0 && change != null
-          ? (change / cp) * 100
+        const prevClose = getPrevClose(item.instrumentKey, cp, ltp);
+        const change = ltp != null && prevClose != null ? ltp - prevClose : null;
+        const pChange = prevClose != null && prevClose > 0 && change != null
+          ? (change / prevClose) * 100
           : null;
         return {
           ...item,
@@ -105,9 +139,47 @@ export const useDashboard = () => {
     }
   }, [discoverIndices, fetchLivePrices]);
 
+  // Initial load
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // ── WebSocket live updates for dashboard index cards ──
+  // Subscribes once indices are loaded; unsubscribes on unmount.
+  // If market is closed (code 4000) no retry occurs — REST snapshot remains.
+  const pushTick = useCoalescedTicks((batch) => {
+    setIndices(prev => {
+      let changed = false;
+      const next = prev.map(idx => {
+        const msg = batch.get(idx.instrumentKey);
+        if (!msg || msg.ltp == null) return idx;
+        const ltp = msg.ltp;
+        changed = true;
+        const cpVal = msg.cp ?? idx.cp ?? ltp;
+        const change = ltp - cpVal;
+        const pChange = cpVal > 0 ? (change / cpVal) * 100 : 0;
+        return { ...idx, ltp, cp: cpVal, change, pChange };
+      });
+      return changed ? next : prev;
+    });
+  });
+
+  useEffect(() => {
+    if (indices.length === 0) return;
+
+    const keys = indices.map(i => i.instrumentKey);
+    const wsUnsub = marketSocket.subscribe(keys, 'ltpc');
+    const tickUnsub = marketSocket.addTickListener(pushTick);
+
+    return () => {
+      wsUnsub();
+      tickUnsub();
+    };
+  }, [indices.length, pushTick]); // re-subscribe if indices count changes (e.g. after refresh)
+
+  // ── Previous-close repair: fills stale cp (cp == ltp on closed days) from
+  // candle history once per day, then patches change/pChange. ──
+  usePrevCloseFix(indices, setIndices, i => i.instrumentKey, i => ({ cp: i.cp, ltp: i.ltp }), recomputeChange);
 
   return {
     indices,

@@ -1,9 +1,12 @@
+import type { CSSProperties } from 'react';
+
 interface SkeletonProps {
   className?: string;
   variant?: 'text' | 'circular' | 'rectangular';
+  style?: CSSProperties;
 }
 
-export const Skeleton = ({ className = '', variant = 'rectangular' }: SkeletonProps) => {
+export const Skeleton = ({ className = '', variant = 'rectangular', style }: SkeletonProps) => {
   const baseClasses = 'skeleton animate-shimmer';
   
   const variantClasses = {
@@ -15,6 +18,7 @@ export const Skeleton = ({ className = '', variant = 'rectangular' }: SkeletonPr
   return (
     <div
       className={`${baseClasses} ${variantClasses[variant]} ${className}`}
+      style={style}
       aria-hidden="true"
     />
   );

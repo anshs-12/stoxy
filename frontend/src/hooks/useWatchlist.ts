@@ -1,11 +1,16 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { watchlistApi, stocksApi, tickerApi } from '../lib/api';
+import { marketSocket } from '../lib/marketSocket';
+import { getPrevClose } from '../lib/prevClose';
+import { usePrevCloseFix } from './usePrevCloseFix';
+import { useCoalescedTicks } from './useCoalescedTicks';
 import { WatchlistSummary, WatchlistDetail } from '../types';
 import { useToast } from '../context/ToastContext';
 
 interface LivePrice {
   symbol: string;
   ltp: number;
+  cp: number | null;
   pChange: number;
 }
 
@@ -20,6 +25,9 @@ export const useWatchlist = () => {
   const [livePrices, setLivePrices] = useState<Record<string, LivePrice>>({});
   const [livePricesLoading, setLivePricesLoading] = useState(false);
   const { addToast } = useToast();
+
+  // Track the symbol→instrumentKey map so tick listener can update livePrices
+  const symbolToKeyRef = useRef<Map<string, string>>(new Map());
 
   const loadLists = useCallback(async () => {
     setLoading(true);
@@ -50,9 +58,17 @@ export const useWatchlist = () => {
       const r = await watchlistApi.getById(id);
       setActiveList(r.data);
 
-      // Fetch live prices for stocks using their instrumentKey
+      // ── REST snapshot for initial live prices ──
       setLivePricesLoading(true);
       const keys = r.data.watchlistStocks.map(s => s.instrumentKey).filter(Boolean);
+
+      // Build symbol→key map for WebSocket tick updates
+      const map = new Map<string, string>();
+      r.data.watchlistStocks.forEach(s => {
+        if (s.instrumentKey) map.set(s.stockSymbol, s.instrumentKey);
+      });
+      symbolToKeyRef.current = map;
+
       if (keys.length > 0) {
         try {
           const t = await tickerApi.getLtpc(keys);
@@ -63,10 +79,12 @@ export const useWatchlist = () => {
             if (live) {
               const ltpVal = Number(live.ltp);
               const cpVal = Number(live.cp);
+              const prevClose = getPrevClose(s.instrumentKey, cpVal, ltpVal);
               priceMap[s.stockSymbol] = {
                 symbol: s.stockSymbol,
                 ltp: ltpVal,
-                pChange: cpVal > 0 ? ((ltpVal - cpVal) / cpVal) * 100 : 0,
+                cp: cpVal,
+                pChange: prevClose != null && prevClose > 0 ? ((ltpVal - prevClose) / prevClose) * 100 : 0,
               };
             }
           });
@@ -83,6 +101,67 @@ export const useWatchlist = () => {
       setLivePricesLoading(false);
     }
   }, [addToast]);
+
+  // ── WebSocket live price updates for the active watchlist ──
+  const keyToSymbol = new Map<string, string>();
+  activeList?.watchlistStocks.forEach(s => {
+    if (s.instrumentKey) keyToSymbol.set(s.instrumentKey, s.stockSymbol);
+  });
+
+  const pushTick = useCoalescedTicks((batch) => {
+    setLivePrices(prev => {
+      let next: Record<string, LivePrice> | null = null;
+      batch.forEach((msg, key) => {
+        const symbol = keyToSymbol.get(key);
+        const ltp = msg.ltp;
+        if (!symbol || ltp == null) return;
+        const cpVal = msg.cp ?? ltp;
+        const pChange = cpVal > 0 ? ((ltp - cpVal) / cpVal) * 100 : 0;
+        if (!next) next = { ...prev };
+        next[symbol] = { symbol, ltp, cp: msg.cp ?? null, pChange };
+      });
+      return next ?? prev;
+    });
+  });
+
+  useEffect(() => {
+    if (!activeList) return;
+
+    const keys = activeList.watchlistStocks
+      .map(s => s.instrumentKey)
+      .filter(Boolean);
+
+    if (keys.length === 0) return;
+
+    const wsUnsub = marketSocket.subscribe(keys, 'ltpc');
+    const tickUnsub = marketSocket.addTickListener(pushTick);
+
+    return () => {
+      wsUnsub();
+      tickUnsub();
+    };
+  }, [activeList, pushTick]);
+
+  // ── Previous-close repair: fills stale cp (cp == ltp on closed days)
+  // from candle history once per day, then patches pChange. ──
+  const livePriceList = useMemo(() => Object.values(livePrices), [livePrices]);
+  usePrevCloseFix(
+    livePriceList,
+    updater =>
+      setLivePrices(prev => {
+        const next = typeof updater === 'function' ? updater(Object.values(prev)) : updater;
+        const out: Record<string, LivePrice> = {};
+        for (const p of next) out[p.symbol] = p;
+        return out;
+      }),
+    p => symbolToKeyRef.current.get(p.symbol) ?? '',
+    p => ({ cp: p.cp, ltp: p.ltp }),
+    (p, prevClose) => ({
+      ...p,
+      cp: prevClose,
+      pChange: prevClose > 0 ? ((p.ltp - prevClose) / prevClose) * 100 : 0,
+    })
+  );
 
   const createWatchlist = async (name: string) => {
     if (!name.trim()) return false;
@@ -104,6 +183,7 @@ export const useWatchlist = () => {
         setActiveId(null);
         setActiveList(null);
         setLivePrices({});
+        symbolToKeyRef.current.clear();
       }
       await loadLists();
       addToast('Watchlist deleted', 'success');
