@@ -13,18 +13,6 @@ spring:
     #   refer to notes below 1.
     driver-class-name: org.postgresql.Driver
 
-management:
-  endpoints:
-    web:
-      exposure:
-        include: health,info
-
-  endpoint:
-    health:
-      probes:
-        enabled: true
-      show-details: never
-
   # redis credentials
   data:
     redis:
@@ -103,6 +91,17 @@ server:
 logging:
   level:
     org.springframework.web.servlet.resource: ERROR
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
 
     #1. logging.level: You’re telling Spring:
     #“For this part of the system, only log messages at this level or higher”
