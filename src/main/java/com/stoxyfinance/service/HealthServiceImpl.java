@@ -11,7 +11,7 @@ import java.time.Instant;
 
 @Service
 @RequiredArgsConstructor
-public class HealthServiceImpl {
+public class HealthServiceImpl implements HealthService {
 
     @Value("${git.commit.id.abbrev:unknown}")
     private String commit;
