@@ -1,3 +1,4 @@
+import { prefetchOnIntent, prefetchStock } from '../../lib/prefetch';
 import { useNavigate } from 'react-router-dom';
 import { Search, Loader2 } from 'lucide-react';
 import { ScreenerStockResult } from '../../types';
@@ -155,7 +156,8 @@ export const StockScreener = () => {
                 {data.content.map((s: ScreenerStockResult) => (
                   <tr key={s.stockSymbol}
                     className="hover:bg-neutral transition-colors cursor-pointer group border-t border-border-light"
-                    onClick={() => navigate(`/stocks/${s.stockSymbol}`)}>
+                    onClick={() => navigate(`/stocks/${s.stockSymbol}`)}
+                    {...prefetchOnIntent(() => prefetchStock(s.stockSymbol))}>
                     <td className="py-3 font-medium group-hover:text-accent transition-colors">{s.stockSymbol}</td>
                     <td className="py-3 text-muted-heavy">{s.stockName}</td>
                     <td className="py-3 text-muted">{s.companyResponseDTO?.sector || '—'}</td>

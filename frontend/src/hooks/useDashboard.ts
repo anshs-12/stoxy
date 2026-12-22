@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { indexApi, tickerApi } from '../lib/api';
 import { marketSocket } from '../lib/marketSocket';
+import { readPersisted, writePersisted } from '../lib/persist';
 import { getPrevClose } from '../lib/prevClose';
 import { usePrevCloseFix, recomputeChange } from './usePrevCloseFix';
 import { useCoalescedTicks } from './useCoalescedTicks';
@@ -18,10 +19,16 @@ const INDEX_QUERIES = [
   'SENSEX 50', 'SENSEX',
 ];
 
-// Index discovery (20 search calls) is stable for a session — cache it so
-// navigating back to the dashboard doesn't refetch every index again.
+// Index discovery (20 search calls) is stable — cache it in memory for the
+// session and in localStorage for a day, so neither navigating back nor a
+// repeat visit refetches every index.
 const DISCOVERY_TTL_MS = 30 * 60_000;
-let discoveryCache: { at: number; items: IndexSearchResult[] } | null = null;
+const DISCOVERY_PERSIST_KEY = 'index-discovery';
+const DASHBOARD_PERSIST_KEY = 'dashboard-indices';
+let discoveryCache: { at: number; items: IndexSearchResult[] } | null = (() => {
+  const items = readPersisted<IndexSearchResult[]>(DISCOVERY_PERSIST_KEY);
+  return items && items.length > 0 ? { at: Date.now(), items } : null;
+})();
 let discoveryInFlight: Promise<IndexSearchResult[]> | null = null;
 
 export interface DashboardIndex {
@@ -37,8 +44,13 @@ export interface DashboardIndex {
 }
 
 export const useDashboard = () => {
-  const [indices, setIndices] = useState<DashboardIndex[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Last-seen cards render instantly on a repeat visit; live prices replace them.
+  const [indices, setIndices] = useState<DashboardIndex[]>(
+    () => readPersisted<DashboardIndex[]>(DASHBOARD_PERSIST_KEY) ?? []
+  );
+  const [loading, setLoading] = useState(() => indices.length === 0);
+  const hasDataRef = useRef(indices.length > 0);
+  hasDataRef.current = indices.length > 0;
   const [error, setError] = useState('');
 
   // Step 1: search for indices to get their instrument keys
@@ -69,6 +81,7 @@ export const useDashboard = () => {
       }
 
       discoveryCache = { at: Date.now(), items: found };
+      if (found.length > 0) writePersisted(DISCOVERY_PERSIST_KEY, found);
       return found;
     })();
 
@@ -94,7 +107,9 @@ export const useDashboard = () => {
   );
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    // With cards already on screen, refresh in place instead of showing a spinner.
+    const hadData = hasDataRef.current;
+    if (!hadData) setLoading(true);
     setError('');
     try {
       const searchResults = await discoverIndices();
@@ -127,9 +142,12 @@ export const useDashboard = () => {
       });
 
       setIndices(dashboardIndices);
+      writePersisted(DASHBOARD_PERSIST_KEY, dashboardIndices);
     } catch (err: any) {
       const status = err?.response?.status;
-      if (!status) {
+      if (hadData) {
+        // keep showing the last-seen cards
+      } else if (!status) {
         setError('Could not connect to the backend. Please try again.');
       } else {
         setError(`Backend error (${status}): ${err?.response?.data?.message ?? 'Failed to load market data.'}`);

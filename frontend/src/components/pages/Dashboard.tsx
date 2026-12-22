@@ -1,3 +1,4 @@
+import { prefetchIndex, prefetchOnIntent, prefetchStock } from '../../lib/prefetch';
 import { memo, useEffect, useState, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { RefreshCw, ArrowUpRight, ArrowRight } from 'lucide-react';
@@ -72,6 +73,7 @@ const IndexTableRow = memo(function IndexTableRow({ idx }: { idx: DashboardIndex
   return (
     <tr
       onClick={() => navigate(`/index/${encodeURIComponent(idx.instrumentKey)}`)}
+      {...prefetchOnIntent(() => prefetchIndex(idx.instrumentKey))}
       className="hover:bg-neutral transition-colors cursor-pointer group border-t border-border-light"
     >
       <td className="py-3 font-medium group-hover:text-accent transition-colors">{idx.indexName}</td>
@@ -106,6 +108,7 @@ const IndexStripCard = memo(function IndexStripCard({
   return (
     <Link
       to={`/index/${encodeURIComponent(idx.instrumentKey)}`}
+      {...prefetchOnIntent(() => prefetchIndex(idx.instrumentKey))}
       className="group px-5 py-4 hover:bg-neutral transition-colors fade-in-up border-b md:border-b-0 border-border-light"
       style={{ animationDelay: `${delay}s`, opacity: 0 }}
     >
@@ -158,6 +161,7 @@ const TopStockCard = memo(function TopStockCard({
     <Link
       to={`/stocks/${s.stockSymbol}`}
       state={s}
+      {...prefetchOnIntent(() => prefetchStock(s.stockSymbol, s))}
       className="bg-surface border border-border-light p-4 hover:border-accent transition-all group flex flex-col gap-2"
     >
       <div className="flex items-start justify-between mb-1">

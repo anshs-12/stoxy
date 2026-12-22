@@ -1,3 +1,4 @@
+import { prefetchOnIntent, prefetchStock } from '../../lib/prefetch';
 import {useEffect, useState} from 'react';
 import {useNavigate} from 'react-router-dom';
 import {Plus, Trash2, Loader2, X, AlertTriangle} from 'lucide-react';
@@ -247,6 +248,7 @@ export const Watchlist = () => {
                                                 className="hover:bg-neutral transition-colors group border-t border-border-light">
                                                 <td className="py-3">
                                                     <button onClick={() => navigate(`/stocks/${s.stockSymbol}`)}
+                                                            {...prefetchOnIntent(() => prefetchStock(s.stockSymbol))}
                                                             className="font-medium text-primary hover:underline">{s.stockSymbol}</button>
                                                 </td>
                                                 <td className="py-3 text-muted text-[12px]">{s.stockName}</td>

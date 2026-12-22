@@ -1,3 +1,4 @@
+import { prefetchIndex, prefetchOnIntent, prefetchStock } from '../../lib/prefetch';
 import {useState, useEffect, useRef} from 'react';
 import {NavLink, useNavigate} from 'react-router-dom';
 import {Search, Github, User, ChevronDown, LogOut, Menu, Moon, Sun} from 'lucide-react';
@@ -234,6 +235,7 @@ export const Header = ({onMenuClick}: { onMenuClick?: () => void }) => {
                                         className="px-4 pt-2.5 pb-1 text-[9px] font-mono text-muted uppercase tracking-widest">Stocks</div>
                                     {results.map((r) => (
                                         <button key={r.stockSymbol} onClick={() => selectStock(r)}
+                                                {...prefetchOnIntent(() => prefetchStock(r.stockSymbol, r))}
                                                 className="w-full text-left px-4 py-2.5 transition-colors flex justify-between items-center gap-2">
                                             <div className="min-w-0">
                                                 <div
@@ -259,6 +261,7 @@ export const Header = ({onMenuClick}: { onMenuClick?: () => void }) => {
                                         className="px-4 pt-2.5 pb-1 text-[9px] font-mono text-muted uppercase tracking-widest">Indices</div>
                                     {indexResults.map((r) => (
                                         <button key={r.instrumentKey} onClick={() => selectIndex(r)}
+                                                {...prefetchOnIntent(() => prefetchIndex(r.instrumentKey))}
                                                 className="w-full text-left px-4 py-2.5 transition-colors flex justify-between items-center gap-2">
                                             <div className="min-w-0">
                                                 <div

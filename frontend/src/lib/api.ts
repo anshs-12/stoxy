@@ -99,6 +99,7 @@ const SEARCH_TTL_MS = 5 * 60_000;
 const DETAIL_TTL_MS = 5 * 60_000;
 const INDEX_DETAIL_TTL_MS = 30_000;
 const INTRADAY_TTL_MS = 8_000;
+const LTPC_SNAPSHOT_TTL_MS = 5_000;
 const HISTORY_TTL_MS = 60_000;
 const MARKET_STATUS_TTL_MS = 10_000;
 const HOLIDAYS_TTL_MS = 60 * 60_000;
@@ -314,6 +315,19 @@ export const tickerApi = {
             },
         }),
 
+    // Single-key snapshot for opening a detail page. Cached briefly so a hover
+    // prefetch and the page's own mount request share one call; live ticks
+    // take over from the WebSocket right after.
+    getLtpcSnapshot: (instrumentKey: string) =>
+        cachedRequest(
+            `ltpc-snapshot:${instrumentKey}`,
+            LTPC_SNAPSHOT_TTL_MS,
+            (s) => api.get<Record<string, LtpcData>>('/ticker/live/ltpc', {
+                params: {instrumentKeyList: [instrumentKey]},
+                signal: s,
+            })
+        ),
+
     getFullFeed: (instrumentKeys: string[]) =>
         api.get<Record<string, FullFeedData>>('/ticker/live/fullFeed', {
             params: {instrumentKeyList: instrumentKeys},
@@ -421,6 +435,11 @@ export interface HistoryWindow {
     /** yyyy-MM-dd, inclusive. */
     toDate?: string;
 }
+
+// The candle interval StockChart opens with (1D range → 1m candles). Hover
+// prefetch requests exactly this so the chart's first load is a cache hit;
+// keep in step with DEFAULT_INTERVAL['1D'] in StockChart.
+export const INITIAL_CHART_INTERVAL = {unit: 'minutes', interval: '1'} as const;
 
 // ── Charts Endpoints ──
 // GET /charts/{instrumentKey}/intraday?unit=minutes&interval=15

@@ -82,7 +82,7 @@ const INTERVAL_OPTIONS: Record<Range, IntervalOption[]> = {
 };
 
 const DEFAULT_INTERVAL: Record<Range, IntervalOption> = {
-    '1D':  INTERVAL_OPTIONS['1D'][0],  // 1m
+    '1D':  INTERVAL_OPTIONS['1D'][0],  // 1m — must match INITIAL_CHART_INTERVAL (hover prefetch)
     '1W':  INTERVAL_OPTIONS['1W'][0],  // 1h
     '1M':  INTERVAL_OPTIONS['1M'][2],  // 1D
     '3M':  INTERVAL_OPTIONS['3M'][1],  // 1D

@@ -1,3 +1,4 @@
+import { prefetchIndex, prefetchOnIntent } from '../../lib/prefetch';
 import { memo, useEffect, useState, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Search, ArrowUpRight, RefreshCw } from 'lucide-react';
@@ -95,6 +96,7 @@ const IndexCard = memo(function IndexCard({
   return (
     <button
       onClick={() => navigate(`/index/${encodeURIComponent(idx.instrumentKey)}`)}
+      {...prefetchOnIntent(() => prefetchIndex(idx.instrumentKey))}
       className="group bg-surface border border-border-light p-4 hover:border-accent transition-colors text-left flex flex-col gap-2 min-h-[140px]"
     >
       <div className="flex items-start justify-between gap-2 min-w-0">

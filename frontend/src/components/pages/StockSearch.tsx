@@ -1,3 +1,4 @@
+import { prefetchIndex, prefetchOnIntent, prefetchStock } from '../../lib/prefetch';
 import { useRef, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Search, Loader2 } from 'lucide-react';
@@ -117,7 +118,8 @@ export const StockSearch = () => {
                 <tbody>
                   {(data?.content ?? []).map((s) => (
                     <tr key={s.stockSymbol} className="hover:bg-neutral transition-colors cursor-pointer border-t border-border-light"
-                        onClick={() => navigate(`/stocks/${s.stockSymbol}`, { state: s })}>
+                        onClick={() => navigate(`/stocks/${s.stockSymbol}`, { state: s })}
+                        {...prefetchOnIntent(() => prefetchStock(s.stockSymbol, s))}>
                       <td className="py-3">
                         <div className="font-medium text-primary">{s.stockSymbol}</div>
                         <div className="text-[10px] text-muted mt-0.5">{s.isin || ''}</div>
@@ -155,7 +157,8 @@ export const StockSearch = () => {
                 <tbody>
                   {indexData!.indexSearchDTOList.map((idx) => (
                     <tr key={idx.instrumentKey} className="hover:bg-neutral transition-colors cursor-pointer border-t border-border-light"
-                        onClick={() => navigate(`/index/${encodeURIComponent(idx.instrumentKey)}`, { state: idx })}>
+                        onClick={() => navigate(`/index/${encodeURIComponent(idx.instrumentKey)}`, { state: idx })}
+                        {...prefetchOnIntent(() => prefetchIndex(idx.instrumentKey))}>
                       <td className="py-3 font-medium text-primary">{idx.indexName}</td>
                       <td className="py-3 text-muted">{idx.indexSymbol}</td>
                       <td className="py-3">

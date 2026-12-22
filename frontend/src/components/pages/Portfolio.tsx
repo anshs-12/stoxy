@@ -1,3 +1,4 @@
+import { prefetchOnIntent, prefetchStock } from '../../lib/prefetch';
 import {useEffect, useState, useRef} from 'react';
 import {useNavigate} from 'react-router-dom';
 import {Loader2, Plus, Minus, ChevronDown, List, RefreshCw, Download, X} from 'lucide-react';
@@ -374,6 +375,7 @@ export const Portfolio = () => {
                                     className="hover:bg-neutral transition-colors group border-t border-border-light">
                                     <td className="py-3">
                                         <button onClick={() => navigate(`/stocks/${s.stockSymbol}`)}
+                                                {...prefetchOnIntent(() => prefetchStock(s.stockSymbol))}
                                                 className="font-medium text-primary hover:text-accent transition-colors text-left">
                                             <div>{s.stockSymbol}</div>
                                             <div className="text-[10px] text-muted font-normal">{s.stockName}</div>

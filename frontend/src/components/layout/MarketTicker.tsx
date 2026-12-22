@@ -1,3 +1,5 @@
+import { readPersisted, writePersisted } from '../../lib/persist';
+import { prefetchIndex, prefetchOnIntent } from '../../lib/prefetch';
 import { useEffect, useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { indexApi, tickerApi } from '../../lib/api';
@@ -18,6 +20,7 @@ interface TickerItem {
 }
 
 // Queries used to seed the ticker bar
+const TICKER_DISCOVERY_KEY = 'ticker-discovery';
 const TICKER_QUERIES = ['NIFTY 50', 'NIFTY BANK', 'SENSEX'];
 
 export const MarketTicker = () => {
@@ -58,6 +61,9 @@ export const MarketTicker = () => {
     let cancelled = false;
 
     const discover = async (): Promise<IndexSearchResult[]> => {
+      // The ticker's index list is stable: reuse the last one for a day.
+      const saved = readPersisted<IndexSearchResult[]>(TICKER_DISCOVERY_KEY);
+      if (saved && saved.length > 0) return saved;
       const seen = new Set<string>();
       const found: IndexSearchResult[] = [];
       const results = await Promise.allSettled(
@@ -73,6 +79,7 @@ export const MarketTicker = () => {
           }
         }
       }
+      if (found.length > 0) writePersisted(TICKER_DISCOVERY_KEY, found);
       return found;
     };
 
@@ -191,6 +198,7 @@ export const MarketTicker = () => {
               key={`${item.key}-${i}`}
               type="button"
               onClick={() => navigate(`/index/${encodeURIComponent(item.key)}`)}
+              {...prefetchOnIntent(() => prefetchIndex(item.key))}
               className="flex items-center gap-2 text-[11.5px] font-mono flex-shrink-0 px-5 py-1.5 hover:bg-border-light transition-colors rounded-sm group"
               title={`View ${item.symbol} details`}
             >
