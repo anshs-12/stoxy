@@ -1,9 +1,10 @@
+#file: noinspection SpellCheckingInspection
 spring:
   # application name
   main:
     allow-circular-references: true
   application:
-    name: live-stock-checker
+    name: stoxyfinance-backend
   # database
   datasource:
     url: ${database_url}
@@ -19,10 +20,17 @@ spring:
       port: ${redis_port}
       username: ${redis_username}
       password: ${redis_password}
+      timeout: 2s
+      lettuce:
+        pool:
+          max-active: 8
+          max-idle: 8
+          min-idle: 2
+          max-wait: 100ms
 
 
   app:
-    jwtExpirationsMS: 86400000
+    jwtExpirationsMS: ${jwtExpirationsMS}
     jwtSecretKey: ${jwtSecretKey}
     jwtCookieName: ${jwtCookieName}
 
@@ -37,6 +45,26 @@ spring:
               - email
               - profile
 
+  ai:
+    openai:
+      api-key: ${GROQ_API_KEY}
+      base-url: ${GROQ_BASE_URL}
+      chat:
+        options:
+          model: ${GROQ_MODEL}
+      embedding:
+        enabled: false
+
+    vectorstore:
+      qdrant:
+        host: ${QDRANT_URL}
+        port: ${QDRANT_PORT}
+        api-key: ${QDRANT_API_KEY}
+        use-tls: true
+        collection-name: StoxyAI
+        initialize-schema: true
+
+
   jpa:
     #    show-sql: true # logging to show the queries being executed
     hibernate:
@@ -47,12 +75,15 @@ spring:
       hibernate:
     #        format_sql: true # make the executed SQL queries in a proper format when logging
     #   refer notes 3.
-    database-platform: org.hibernate.dialect.PostgreSQLDialect
+    #    database-platform: org.hibernate.dialect.PostgreSQLDialect
     # byDefault Spring keeps the database connection alive for the entire during of webRequests
     # even when a database is not required anymore, wastes connections and performance issues
     # setting it to false means DB connection is only held during database operations.
     open-in-view: false
 
+app:
+  frontend:
+    url: ${frontend_url}
 server:
   servlet:
     context-path: /api/v2 # currently version 2 of the api
@@ -60,6 +91,17 @@ server:
 logging:
   level:
     org.springframework.web.servlet.resource: ERROR
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
 
     #1. logging.level: You’re telling Spring:
     #“For this part of the system, only log messages at this level or higher”
