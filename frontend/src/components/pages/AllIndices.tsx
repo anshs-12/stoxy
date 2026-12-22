@@ -1,10 +1,12 @@
-import { useEffect, useState, useMemo } from 'react';
+import { prefetchIndex, prefetchOnIntent } from '../../lib/prefetch';
+import { memo, useEffect, useState, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Search, ArrowUpRight, RefreshCw } from 'lucide-react';
 import { indexApi, tickerApi } from '../../lib/api';
 import { marketSocket } from '../../lib/marketSocket';
 import { getPrevClose } from '../../lib/prevClose';
 import { usePrevCloseFix, recomputeChange } from '../../hooks/usePrevCloseFix';
+import { useCoalescedTicks } from '../../hooks/useCoalescedTicks';
 import type { IndexSearchResult, LtpcData } from '../../types';
 import { fmt, getChangeColor } from '../../lib/utils';
 import { useTheme } from '../../context/ThemeContext';
@@ -78,8 +80,53 @@ function generateSparkPoints(pChange: number | null, key: string): string {
   return pts.map(p => `${p[0]},${p[1]}`).join(' ');
 }
 
-export const AllIndices = () => {
+const IndexCard = memo(function IndexCard({
+  idx,
+  isDark,
+}: {
+  idx: IndexRow;
+  isDark: boolean;
+}) {
   const navigate = useNavigate();
+  const isUp = (idx.pChange ?? 0) >= 0;
+  const changeColor = isUp
+    ? (isDark ? '#5ab870' : '#2e7d32')
+    : (isDark ? '#e06060' : '#c62828');
+
+  return (
+    <button
+      onClick={() => navigate(`/index/${encodeURIComponent(idx.instrumentKey)}`)}
+      {...prefetchOnIntent(() => prefetchIndex(idx.instrumentKey))}
+      className="group bg-surface border border-border-light p-4 hover:border-accent transition-colors text-left flex flex-col gap-2 min-h-[140px]"
+    >
+      <div className="flex items-start justify-between gap-2 min-w-0">
+        <div className="text-[10px] font-mono text-muted tracking-wider uppercase truncate">
+          {idx.indexName}
+        </div>
+        <ArrowUpRight className="h-3 w-3 text-muted opacity-0 group-hover:opacity-100 group-hover:text-accent transition-all flex-shrink-0" />
+      </div>
+
+      <div className="font-mono text-[15px] font-semibold tracking-tight text-primary">
+        {idx.ltp != null ? fmt(idx.ltp) : '—'}
+      </div>
+
+      <div className={`flex items-baseline gap-1.5 text-[11px] font-mono font-medium ${getChangeColor(idx.pChange)}`}>
+        <span>{isUp ? '+' : ''}{idx.change?.toFixed(2) ?? '—'}</span>
+        <span className="text-muted">({isUp ? '+' : ''}{idx.pChange?.toFixed(2) ?? '—'}%)</span>
+      </div>
+
+      <div className="mt-auto">
+        <MiniChart instrumentKey={idx.instrumentKey} color={changeColor} height={32} />
+      </div>
+
+      <div className="flex items-center justify-between text-[9px] font-mono text-muted uppercase tracking-wider pt-1.5 border-t border-border-light">
+        <span>{idx.exchange}</span>
+      </div>
+    </button>
+  );
+});
+
+export const AllIndices = () => {
   const { isDark } = useTheme();
   const [indices, setIndices] = useState<IndexRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -175,32 +222,34 @@ export const AllIndices = () => {
     return () => { cancelled = true; };
   }, [refreshTick]);
 
-  // Live updates via WebSocket
+  // Live updates via WebSocket — coalesced to one render per frame.
+  const pushTick = useCoalescedTicks((batch) => {
+    setIndices(prev => {
+      let changed = false;
+      const next = prev.map(idx => {
+        const msg = batch.get(idx.instrumentKey);
+        if (!msg || msg.ltp == null) return idx;
+        const ltp = msg.ltp;
+        changed = true;
+        const cpVal = msg.cp ?? idx.cp ?? ltp;
+        const change = ltp - cpVal;
+        const pChange = cpVal > 0 ? (change / cpVal) * 100 : 0;
+        return { ...idx, ltp, cp: cpVal, change, pChange };
+      });
+      return changed ? next : prev;
+    });
+  });
+
   useEffect(() => {
     if (indices.length === 0) return;
     const keys = indices.map(i => i.instrumentKey);
     const wsUnsub = marketSocket.subscribe(keys, 'ltpc');
-    const tickUnsub = marketSocket.addTickListener(msg => {
-      const key = msg.instrumentKey;
-      if (!key) return;
-      const ltp = msg.ltp;
-      if (ltp == null) return;
-
-      setIndices(prev =>
-        prev.map(idx => {
-          if (idx.instrumentKey !== key) return idx;
-          const cpVal = msg.cp ?? idx.cp ?? ltp;
-          const change = ltp - cpVal;
-          const pChange = cpVal > 0 ? (change / cpVal) * 100 : 0;
-          return { ...idx, ltp, cp: cpVal, change, pChange };
-        })
-      );
-    });
+    const tickUnsub = marketSocket.addTickListener(pushTick);
     return () => {
       wsUnsub();
       tickUnsub();
     };
-  }, [indices.length]);
+  }, [indices.length, pushTick]);
 
   // ── Previous-close repair: fills stale cp (cp == ltp on closed days)
   // from candle history once per day, then patches change/pChange. ──
@@ -313,48 +362,9 @@ export const AllIndices = () => {
       {/* Bento grid */}
       {!loading && indices.length > 0 && (
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-          {filtered.map((idx) => {
-            const isUp = (idx.pChange ?? 0) >= 0;
-            const changeColor = isUp
-              ? (isDark ? '#5ab870' : '#2e7d32')
-              : (isDark ? '#e06060' : '#c62828');
-            return (
-              <button
-                key={idx.instrumentKey}
-                onClick={() => navigate(`/index/${encodeURIComponent(idx.instrumentKey)}`)}
-                className="group bg-surface border border-border-light p-4 hover:border-accent transition-colors text-left flex flex-col gap-2 min-h-[140px]"
-              >
-                {/* Top row: name + arrow */}
-                <div className="flex items-start justify-between gap-2 min-w-0">
-                  <div className="text-[10px] font-mono text-muted tracking-wider uppercase truncate">
-                    {idx.indexName}
-                  </div>
-                  <ArrowUpRight className="h-3 w-3 text-muted opacity-0 group-hover:opacity-100 group-hover:text-accent transition-all flex-shrink-0" />
-                </div>
-
-                {/* Price */}
-                <div className="font-mono text-[15px] font-semibold tracking-tight text-primary">
-                  {idx.ltp != null ? fmt(idx.ltp) : '—'}
-                </div>
-
-                {/* Change */}
-                <div className={`flex items-baseline gap-1.5 text-[11px] font-mono font-medium ${getChangeColor(idx.pChange)}`}>
-                  <span>{isUp ? '+' : ''}{idx.change?.toFixed(2) ?? '—'}</span>
-                  <span className="text-muted">({isUp ? '+' : ''}{idx.pChange?.toFixed(2) ?? '—'}%)</span>
-                </div>
-
-                {/* Live intraday chart */}
-                <div className="mt-auto">
-                  <MiniChart instrumentKey={idx.instrumentKey} color={changeColor} height={32} />
-                </div>
-
-                {/* Footer: exchange */}
-                <div className="flex items-center justify-between text-[9px] font-mono text-muted uppercase tracking-wider pt-1.5 border-t border-border-light">
-                  <span>{idx.exchange}</span>
-                </div>
-              </button>
-            );
-          })}
+          {filtered.map((idx) => (
+            <IndexCard key={idx.instrumentKey} idx={idx} isDark={isDark} />
+          ))}
           {filtered.length === 0 && (
             <div className="col-span-full px-5 py-12 text-center text-[12px] font-mono text-muted border border-border-light bg-surface">
               No indices match "{query}"

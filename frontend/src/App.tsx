@@ -1,9 +1,7 @@
 import { useState, lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider } from "./context/AuthContext";
 import { ToastProvider } from "./context/ToastContext";
-import { TickerProvider } from "./context/TickerContext";
 import { ThemeProvider } from "./context/ThemeContext";
 import { AuthGate } from "./components/layout/AuthGate";
 import { Header } from "./components/layout/Header";
@@ -13,9 +11,23 @@ import { Footer } from "./components/layout/Footer";
 import { PageBackground } from "./components/layout/AIInsight";
 import CookieConsent from "./components/ui/CookieConsent";
 import { getConsent } from "./lib/consent";
-import ReactGA from "react-ga4";
 import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
+
+// GA4 is loaded on demand so it never sits in the initial bundle.
+let gaInit: Promise<typeof import("react-ga4")["default"] | null> | null = null;
+
+function loadGa() {
+    if (!gaInit) {
+        gaInit = import("react-ga4")
+            .then(({ default: ReactGA }) => {
+                ReactGA.initialize(import.meta.env.VITE_GA_MEASUREMENT_ID);
+                return ReactGA;
+            })
+            .catch(() => null);
+    }
+    return gaInit;
+}
 
 // Lazy-load all pages for code-splitting
 const Dashboard = lazy(() =>
@@ -77,16 +89,6 @@ const TermsOfService = lazy(() =>
     import("./components/pages/TermsOfService").then((m) => ({ default: m.default })),
 );
 
-// Single QueryClient for the whole app — retry once, 30s stale time
-const queryClient = new QueryClient({
-    defaultOptions: {
-        queries: {
-            retry: 1,
-            staleTime: 30_000,
-        },
-    },
-});
-
 const PageLoader = () => (
     <div className="flex items-center justify-center h-64 text-muted">
         <div className="h-8 w-8 border-2 border-accent/30 border-t-accent rounded-full animate-spin" />
@@ -104,10 +106,13 @@ function AnalyticsGate() {
     }, []);
 
     useEffect(() => {
-        if (analytics) {
-            ReactGA.initialize(import.meta.env.VITE_GA_MEASUREMENT_ID);
+        if (!analytics) return;
+        let cancelled = false;
+        loadGa().then((ReactGA) => {
+            if (!ReactGA || cancelled) return;
             ReactGA.send({ hitType: "pageview", page: window.location.pathname });
-        }
+        });
+        return () => { cancelled = true; };
     }, [analytics]);
 
     return null;
@@ -116,9 +121,13 @@ function AnalyticsGate() {
 function RouteTracker() {
     const location = useLocation();
     useEffect(() => {
-        if (getConsent()?.analytics) {
+        if (!getConsent()?.analytics) return;
+        let cancelled = false;
+        loadGa().then((ReactGA) => {
+            if (!ReactGA || cancelled) return;
             ReactGA.send({ hitType: "pageview", page: location.pathname });
-        }
+        });
+        return () => { cancelled = true; };
     }, [location]);
     return null;
 }
@@ -127,12 +136,10 @@ function App() {
     const [sidebarOpen, setSidebarOpen] = useState(false);
 
     return (
-        <QueryClientProvider client={queryClient}>
-            <ThemeProvider>
+        <ThemeProvider>
                 <AuthProvider>
                     <ToastProvider>
-                        <TickerProvider>
-                            <BrowserRouter>
+                        <BrowserRouter>
                                 <RouteTracker />
                                 <AnalyticsGate />
                                 <PageBackground>
@@ -253,12 +260,10 @@ function App() {
                                 </div>
                                 <CookieConsent />
                                 </PageBackground>
-                            </BrowserRouter>
-                        </TickerProvider>
+                        </BrowserRouter>
                     </ToastProvider>
                 </AuthProvider>
             </ThemeProvider>
-        </QueryClientProvider>
     );
 }
 

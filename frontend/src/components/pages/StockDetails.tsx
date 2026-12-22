@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useLocation, useParams, Link } from 'react-router-dom';
 import {
   Loader2,
@@ -28,11 +28,19 @@ import { useCandleStats, type DayStats } from '../../hooks/useCandleStats';
 import { useTheme } from '../../context/ThemeContext';
 import { analysisApi, classifyAnalysisError, type AnalysisError } from '../../lib/api';
 import { fmt, fmtCr, getChangeColor, isMarketOpen } from '../../lib/utils';
-import { StockChart } from '../ui/StockChart';
-import { AnalysisDialog } from '../ui/AnalysisDialog';
 import { ComingSoon, Tooltip } from '../ui/ComingSoon';
 import { YearRangeCard } from '../ui/YearRangeCard';
 import type { FullFeedData, QuoteLevel } from '../../types';
+
+// Start fetching the chart chunk as soon as this page loads, in parallel with
+// the page's data requests, instead of after the details arrive.
+const stockChartModule = import('../ui/StockChart');
+const StockChart = lazy(() =>
+  stockChartModule.then(m => ({ default: m.StockChart }))
+);
+const AnalysisDialog = lazy(() =>
+  import('../ui/AnalysisDialog').then(m => ({ default: m.AnalysisDialog }))
+);
 
 const AI_CREDITS_TIP = (
   <>
@@ -390,17 +398,19 @@ export const StockDetails = () => {
 
       {/* ── AI Analysis Panel (above chart, mounted only when activated) ── */}
       {showAnalysisPanel && (
-        <AnalysisDialog
-          open={analysisOpen}
-          onOpenChange={setAnalysisOpen}
-          onDismiss={dismissAnalysis}
-          title={`AI Analysis — ${stock.stockName}`}
-          loading={analysisLoading}
-          error={analysisError}
-          content={analysisText}
-          generatedAt={analysisGeneratedAt}
-          onRetry={handleAnalyze}
-        />
+        <Suspense fallback={null}>
+          <AnalysisDialog
+            open={analysisOpen}
+            onOpenChange={setAnalysisOpen}
+            onDismiss={dismissAnalysis}
+            title={`AI Analysis — ${stock.stockName}`}
+            loading={analysisLoading}
+            error={analysisError}
+            content={analysisText}
+            generatedAt={analysisGeneratedAt}
+            onRetry={handleAnalyze}
+          />
+        </Suspense>
       )}
 
       {/* ════════ BENTO ROW 1: Chart ~72% | Trade ~28% ════════ */}
@@ -418,7 +428,9 @@ export const StockDetails = () => {
                 {exchange === 'BSE' ? 'BSE' : 'NSE'} · 1m – 10Y
               </span>
             </div>
-            <StockChart instrumentKey={stock.instrumentKey} />
+            <Suspense fallback={<div className="h-[490px] skeleton animate-shimmer" />}>
+              <StockChart instrumentKey={stock.instrumentKey} livePrice={ltp} marketOpen={marketOpen} />
+            </Suspense>
           </div>
         </div>
         <div className="col-span-12 lg:col-auto flex flex-col gap-4">

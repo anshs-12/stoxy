@@ -1,3 +1,4 @@
+import { prefetchIndex, prefetchOnIntent, prefetchStock } from '../../lib/prefetch';
 import {useState, useEffect, useRef} from 'react';
 import {NavLink, useNavigate} from 'react-router-dom';
 import {Search, Github, User, ChevronDown, LogOut, Menu, Moon, Sun} from 'lucide-react';
@@ -23,6 +24,53 @@ interface IndexSearchResult {
     instrumentKey: string;
 }
 
+// Isolated so the once-a-second clock tick doesn't re-render the whole header.
+const HeaderClock = () => {
+    const [now, setNow] = useState(() => Date.now());
+
+    useEffect(() => {
+        const tick = () => setNow(Date.now());
+        const timer = setInterval(() => {
+            if (!document.hidden) tick();
+        }, 1000);
+        const onVisibility = () => {
+            if (!document.hidden) tick();
+        };
+        document.addEventListener('visibilitychange', onVisibility);
+        return () => {
+            clearInterval(timer);
+            document.removeEventListener('visibilitychange', onVisibility);
+        };
+    }, []);
+
+    const date = new Date(now).toLocaleDateString('en-IN', {
+        weekday: 'short', day: '2-digit', month: 'short',
+    });
+    const time = new Date(now).toLocaleTimeString('en-IN', {
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+    });
+    const open = isMarketOpen();
+
+    return (
+        <div className="hidden lg:flex items-center gap-2 border border-border-light rounded-none px-3 py-1.5 bg-surface">
+            <span className="text-[10px] font-mono text-muted tracking-wide">{date}</span>
+            <span className="text-[10px] text-muted/50">|</span>
+            <div className="flex items-center gap-1.5">
+                <div
+                    className={`h-1.5 w-1.5 rounded-full flex-shrink-0 ${open ? 'bg-positive animate-pulse' : 'bg-muted'}`}/>
+                <span className={`text-[10px] font-mono tracking-wider ${
+                    open ? 'text-positive' : 'text-muted'
+                }`}>
+                    {open ? 'NSE Open' : 'Closed'}
+                </span>
+            </div>
+            <span className="text-[10px] text-muted/50">|</span>
+            <span
+                className="text-[10px] font-mono text-primary font-semibold tracking-widest tabular-nums">{time}</span>
+        </div>
+    );
+};
+
 export const Header = ({onMenuClick}: { onMenuClick?: () => void }) => {
     const [query, setQuery] = useState('');
     const [results, setResults] = useState<SearchResult[]>([]);
@@ -39,49 +87,37 @@ export const Header = ({onMenuClick}: { onMenuClick?: () => void }) => {
     const {user, logout} = useAuth();
     const {theme, setTheme, isDark} = useTheme();
 
-    // ── Live clock + market status ──
-    const formatTime = () =>
-        new Date().toLocaleTimeString('en-IN', {hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false});
-    const formatDate = () =>
-        new Date().toLocaleDateString('en-IN', {weekday: 'short', day: '2-digit', month: 'short'});
-
-    const [clockTime, setClockTime] = useState(formatTime);
-    const [clockDate, setClockDate] = useState(formatDate);
-    const [isMarketCurrentlyOpen, setIsMarketCurrentlyOpen] = useState(isMarketOpen);
-
-    useEffect(() => {
-        const t = setInterval(() => {
-            setClockTime(formatTime());
-            setClockDate(formatDate());
-            setIsMarketCurrentlyOpen(isMarketOpen());
-        }, 1000);
-        return () => clearInterval(t);
-    }, []);
-
     // Debounced search — stocks + indices in parallel
     useEffect(() => {
+        let cancelled = false;
         if (query.length < 2) {
             setResults([]);
             setIndexResults([]);
             setShowDropdown(false);
-            return;
+            return () => { cancelled = true; };
         }
         clearTimeout(timerRef.current);
+        const controller = new AbortController();
         timerRef.current = setTimeout(() => {
             Promise.all([
-                stocksApi.search(query, 0, 6)
+                stocksApi.search(query, 0, 6, controller.signal)
                     .then(r => r.data.content || [])
                     .catch(() => []),
-                indexApi.search(query)
+                indexApi.search(query, controller.signal)
                     .then(r => r.data.indexSearchDTOList || [])
                     .catch(() => []),
             ]).then(([stocks, indices]) => {
+                if (cancelled || controller.signal.aborted) return;
                 setResults(stocks);
                 setIndexResults(indices);
                 setShowDropdown(true);
             });
         }, 400);
-        return () => clearTimeout(timerRef.current);
+        return () => {
+            cancelled = true;
+            clearTimeout(timerRef.current);
+            controller.abort();
+        };
     }, [query]);
 
     // Close dropdowns on outside click
@@ -199,6 +235,7 @@ export const Header = ({onMenuClick}: { onMenuClick?: () => void }) => {
                                         className="px-4 pt-2.5 pb-1 text-[9px] font-mono text-muted uppercase tracking-widest">Stocks</div>
                                     {results.map((r) => (
                                         <button key={r.stockSymbol} onClick={() => selectStock(r)}
+                                                {...prefetchOnIntent(() => prefetchStock(r.stockSymbol, r))}
                                                 className="w-full text-left px-4 py-2.5 transition-colors flex justify-between items-center gap-2">
                                             <div className="min-w-0">
                                                 <div
@@ -224,6 +261,7 @@ export const Header = ({onMenuClick}: { onMenuClick?: () => void }) => {
                                         className="px-4 pt-2.5 pb-1 text-[9px] font-mono text-muted uppercase tracking-widest">Indices</div>
                                     {indexResults.map((r) => (
                                         <button key={r.instrumentKey} onClick={() => selectIndex(r)}
+                                                {...prefetchOnIntent(() => prefetchIndex(r.instrumentKey))}
                                                 className="w-full text-left px-4 py-2.5 transition-colors flex justify-between items-center gap-2">
                                             <div className="min-w-0">
                                                 <div
@@ -251,26 +289,7 @@ export const Header = ({onMenuClick}: { onMenuClick?: () => void }) => {
                 </div>
 
                 {/* ── Clock + Market Status ── */}
-                <div
-                    className="hidden lg:flex items-center gap-2 border border-border-light rounded-none px-3 py-1.5 bg-surface">
-                    {/* Date */}
-                    <span className="text-[10px] font-mono text-muted tracking-wide">{clockDate}</span>
-                    <span className="text-[10px] text-muted/50">|</span>
-                    {/* Market dot + status */}
-                    <div className="flex items-center gap-1.5">
-                        <div
-                            className={`h-1.5 w-1.5 rounded-full flex-shrink-0 ${isMarketCurrentlyOpen ? 'bg-positive animate-pulse' : 'bg-muted'}`}/>
-                        <span className={`text-[10px] font-mono tracking-wider ${
-                            isMarketCurrentlyOpen ? 'text-positive' : 'text-muted'
-                        }`}>
-              {isMarketCurrentlyOpen ? 'NSE Open' : 'Closed'}
-            </span>
-                    </div>
-                    <span className="text-[10px] text-muted/50">|</span>
-                    {/* Live time */}
-                    <span
-                        className="text-[10px] font-mono text-primary font-semibold tracking-widest tabular-nums">{clockTime}</span>
-                </div>
+                <HeaderClock />
 
                 <div className="flex items-center gap-3 text-muted">
                     <button

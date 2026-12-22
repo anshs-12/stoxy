@@ -6,10 +6,12 @@ import {
     AreaSeries,
     CandlestickSeries,
     HistogramSeries,
+    type IChartApi,
+    type ISeriesApi,
+    type LogicalRange,
 } from 'lightweight-charts';
-import { Maximize2, Minimize2 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
-import { chartsApi } from '../../lib/api';
+import { chartsApi, type CandleData } from '../../lib/api';
 import { Skeleton } from './skeleton';
 
 type Range = '1D' | '1W' | '1M' | '3M' | '6M' | '1Y' | '5Y' | '10Y';
@@ -20,6 +22,10 @@ interface IntervalOption {
     unit: string;
     interval: string;
     isIntraday: boolean;
+}
+
+interface ChartPoint extends CandleData {
+    _t: number | string;
 }
 
 const RANGES: Range[] = ['1D', '1W', '1M', '3M', '6M', '1Y', '5Y', '10Y'];
@@ -76,7 +82,7 @@ const INTERVAL_OPTIONS: Record<Range, IntervalOption[]> = {
 };
 
 const DEFAULT_INTERVAL: Record<Range, IntervalOption> = {
-    '1D':  INTERVAL_OPTIONS['1D'][0],  // 1m
+    '1D':  INTERVAL_OPTIONS['1D'][0],  // 1m — must match INITIAL_CHART_INTERVAL (hover prefetch)
     '1W':  INTERVAL_OPTIONS['1W'][0],  // 1h
     '1M':  INTERVAL_OPTIONS['1M'][2],  // 1D
     '3M':  INTERVAL_OPTIONS['3M'][1],  // 1D
@@ -85,6 +91,29 @@ const DEFAULT_INTERVAL: Record<Range, IntervalOption> = {
     '5Y':  INTERVAL_OPTIONS['5Y'][1],  // 1M
     '10Y': INTERVAL_OPTIONS['10Y'][0], // 1M
 };
+
+// Scroll-back pages are fetched as explicit fromDate/toDate windows that end
+// just before the oldest loaded candle, so each page only carries new candles.
+// Sizes stay inside Upstox's per-request retrieval limits:
+//   minutes ≤15 → 1 month, minutes >15 / hours → 1 quarter, days → 1 decade.
+function pageSpanDays(unit: string, interval: string): number {
+    if (unit === 'minutes') return Number(interval) <= 15 ? 27 : 85;
+    if (unit === 'hours') return 85;
+    if (unit === 'days') return 3 * 365;
+    return 10 * 365; // weeks / months — no upstream limit
+}
+
+/** Shift a yyyy-MM-dd date by `days` (calendar arithmetic in UTC, no TZ drift). */
+function shiftDate(ymd: string, days: number): string {
+    const [y, m, d] = ymd.split('-').map(Number);
+    const t = new Date(Date.UTC(y, m - 1, d) + days * 86_400_000);
+    return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, '0')}-${String(t.getUTCDate()).padStart(2, '0')}`;
+}
+
+const IST_OFFSET = 5.5 * 60 * 60;
+const SESSION_OPEN_SECS = (9 * 60 + 15) * 60; // 09:15 IST
+
+const isIntradayUnit = (unit: string) => unit === 'minutes' || unit === 'hours';
 
 function getThemeOptions(isDark: boolean) {
     return {
@@ -107,6 +136,16 @@ function getThemeOptions(isDark: boolean) {
     };
 }
 
+function getColors(isDark: boolean) {
+    return {
+        pos: isDark ? '#5ab870' : '#2e7d32',
+        neg: isDark ? '#e06060' : '#c62828',
+        areaTop: isDark ? 'rgba(90,184,112,0.18)' : 'rgba(46,125,50,0.12)',
+        volPos: isDark ? 'rgba(90,184,112,0.50)' : 'rgba(46,125,50,0.40)',
+        volNeg: isDark ? 'rgba(224,96,96,0.50)' : 'rgba(198,40,40,0.40)',
+    };
+}
+
 interface HoveredData {
     open: number; high: number; low: number; close: number; volume?: number;
 }
@@ -122,190 +161,487 @@ const fmtVol = (n?: number): string | null => {
     return String(n);
 };
 
-export const StockChart = ({ instrumentKey }: { instrumentKey: string }) => {
+// Time mapper — JS Date correctly handles +05:30 offset, no manual IST math needed.
+// Timestamps are shifted by IST_OFFSET so the chart's UTC axis displays IST.
+function toChartTime(date: string, unit: string): number | string {
+    return isIntradayUnit(unit)
+        ? Math.floor(new Date(date).getTime() / 1000) + IST_OFFSET
+        : date.slice(0, 10);
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/** Current calendar date in IST as { y, m, d }. */
+function istToday(): { y: number; m: number; d: number } {
+    const s = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    }).format(new Date());
+    const [y, m, d] = s.split('-').map(Number);
+    return { y, m, d };
+}
+
+/** Date string of the current week's Monday (IST), matching weekly candle keys. */
+function istWeekStart(): string {
+    const { y, m, d } = istToday();
+    const utc = Date.UTC(y, m - 1, d);
+    const dow = new Date(utc).getUTCDay(); // 0 = Sunday
+    const monday = new Date(utc - ((dow + 6) % 7) * 86_400_000);
+    return `${monday.getUTCFullYear()}-${pad2(monday.getUTCMonth() + 1)}-${pad2(monday.getUTCDate())}`;
+}
+
+/** Date string of the first day of the current month (IST). */
+function istMonthStart(): string {
+    const { y, m } = istToday();
+    return `${y}-${pad2(m)}-01`;
+}
+
+function mapCandles(raw: CandleData[], unit: string): ChartPoint[] {
+    const seen = new Set<string | number>();
+    const points: ChartPoint[] = [];
+    for (const candle of raw) {
+        const t = toChartTime(candle.date, unit);
+        if (seen.has(t)) continue;
+        seen.add(t);
+        points.push({ ...candle, _t: t });
+    }
+    points.sort((a, b) => (a._t > b._t ? 1 : a._t < b._t ? -1 : 0));
+    return points;
+}
+
+interface StockChartProps {
+    instrumentKey: string;
+    livePrice?: number | null;
+    marketOpen?: boolean;
+}
+
+export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: StockChartProps) => {
     const { isDark } = useTheme();
     const isDarkRef    = useRef(isDark);
     const containerRef = useRef<HTMLDivElement>(null);
-    const chartRef     = useRef<any>(null);
+    const chartRef     = useRef<IChartApi | null>(null);
+    const seriesRef    = useRef<ISeriesApi<any> | null>(null);
+    const volSeriesRef = useRef<ISeriesApi<any> | null>(null);
+    const seriesTypeRef = useRef<ChartType>('area');
 
     const [range, setRange]                       = useState<Range>('1D');
     const [selectedInterval, setSelectedInterval] = useState<IntervalOption>(DEFAULT_INTERVAL['1D']);
     const [chartType, setChartType]               = useState<ChartType>('area');
-    const [loading, setLoading]                   = useState(false);
+    const [loading, setLoading]                   = useState(true);
+    const [loadingOlder, setLoadingOlder]         = useState(false);
+    const [hasMore, setHasMore]                   = useState(true);
     const [error, setError]                       = useState('');
     const [hovered, setHovered]                   = useState<HoveredData | null>(null);
 
-    // Keep ref in sync so the main effect can read isDark without it being a dep
-    useEffect(() => { isDarkRef.current = isDark; }, [isDark]);
+    const dataRef            = useRef<ChartPoint[]>([]);
+    const metaRef            = useRef({ unit: selectedInterval.unit, interval: selectedInterval.interval });
+    const chartTypeRef       = useRef<ChartType>(chartType);
+    const hasMoreRef         = useRef(true);
+    const loadingOlderRef    = useRef(false);
+    const suppressScrollRef  = useRef(false);
+    const requestIdRef       = useRef(0);
+    const lastLiveRef        = useRef<number | null>(null);
+    const lastLoadAtRef      = useRef(0);
+    const loadOlderRef       = useRef<() => void>(() => {});
 
-    // Theme-only effect — applyOptions, never recreates the chart
+    isDarkRef.current = isDark;
+    metaRef.current = { unit: selectedInterval.unit, interval: selectedInterval.interval };
+    chartTypeRef.current = chartType;
+
+    // Chart instance lives for the component's lifetime; data changes update series.
+    useEffect(() => {
+        const container = containerRef.current;
+        if (!container) return;
+
+        const chart = createChart(container, {
+            ...getThemeOptions(isDarkRef.current),
+            crosshair: { mode: CrosshairMode.Normal },
+            timeScale: {
+                ...getThemeOptions(isDarkRef.current).timeScale,
+                timeVisible: isIntradayUnit(metaRef.current.unit),
+                secondsVisible: false,
+            },
+            width:  container.clientWidth,
+            height: 400,
+            handleScroll: true,
+            handleScale:  true,
+        });
+        chartRef.current = chart;
+
+        const onVisibleRangeChange = (logical: LogicalRange | null) => {
+            if (!logical || suppressScrollRef.current) return;
+            if (logical.from > 4) return;
+            if (!hasMoreRef.current || loadingOlderRef.current) return;
+            if (Date.now() - lastLoadAtRef.current < 900) return;
+            loadOlderRef.current();
+        };
+        chart.timeScale().subscribeVisibleLogicalRangeChange(onVisibleRangeChange);
+
+        chart.subscribeCrosshairMove((param) => {
+            const series = seriesRef.current;
+            if (!param.point || !series || !param.seriesData.has(series)) {
+                setHovered(null);
+                return;
+            }
+            const idx = Number(param.logical ?? -1);
+            const d = idx >= 0 ? dataRef.current[idx] : undefined;
+            if (!d) {
+                setHovered(null);
+                return;
+            }
+            if (seriesTypeRef.current === 'candle') {
+                const sd = param.seriesData.get(series) as any;
+                if (!sd) {
+                    setHovered(null);
+                    return;
+                }
+                setHovered({ open: sd.open, high: sd.high, low: sd.low, close: sd.close, volume: d.volume });
+            } else {
+                setHovered({ open: d.open, high: d.high, low: d.low, close: d.close, volume: d.volume });
+            }
+        });
+
+        const observer = new ResizeObserver(() => {
+            const width = container.clientWidth;
+            if (width > 0) chart.applyOptions({ width });
+        });
+        observer.observe(container);
+
+        return () => {
+            observer.disconnect();
+            chart.timeScale().unsubscribeVisibleLogicalRangeChange(onVisibleRangeChange);
+            chart.remove();
+            chartRef.current = null;
+            seriesRef.current = null;
+            volSeriesRef.current = null;
+        };
+    }, []);
+
+    // Theme-only effect — applyOptions, never recreates the chart.
+    useEffect(() => {
+        const chart = chartRef.current;
+        if (!chart) return;
+        chart.applyOptions(getThemeOptions(isDark));
+
+        const c = getColors(isDark);
+        if (seriesRef.current) {
+            if (seriesTypeRef.current === 'area') {
+                seriesRef.current.applyOptions({
+                    lineColor: c.pos,
+                    topColor: c.areaTop,
+                    bottomColor: 'rgba(0,0,0,0)',
+                });
+            } else {
+                seriesRef.current.applyOptions({
+                    upColor: c.pos,
+                    downColor: c.neg,
+                    wickUpColor: c.pos,
+                    wickDownColor: c.neg,
+                });
+            }
+        }
+        if (volSeriesRef.current && dataRef.current.length) {
+            volSeriesRef.current.setData(
+                dataRef.current.map((d) => ({
+                    time: d._t as any,
+                    value: d.volume,
+                    color: d.close >= d.open ? c.volPos : c.volNeg,
+                }))
+            );
+        }
+    }, [isDark]);
+
+    // Initial load for the selected range/interval.
     useEffect(() => {
         if (!chartRef.current) return;
-        chartRef.current.applyOptions(getThemeOptions(isDark));
-    }, [isDark]);
+
+        const controller = new AbortController();
+        const requestId = ++requestIdRef.current;
+
+        setLoading(true);
+        setError('');
+        setHovered(null);
+        dataRef.current = [];
+        lastLiveRef.current = null;
+        loadingOlderRef.current = false;
+        setLoadingOlder(false);
+        hasMoreRef.current = true;
+        setHasMore(true);
+
+        const load = async () => {
+            try {
+                const res = selectedInterval.isIntraday
+                    ? await chartsApi.intraday(instrumentKey, selectedInterval.unit, selectedInterval.interval, controller.signal)
+                    : await chartsApi.history(instrumentKey, range, selectedInterval.unit, selectedInterval.interval, controller.signal);
+
+                if (controller.signal.aborted || requestId !== requestIdRef.current) return;
+
+                const raw = (res.data ?? []) as CandleData[];
+                if (raw.length === 0) {
+                    setError('No data available for this range');
+                    hasMoreRef.current = false;
+                    setHasMore(false);
+                    seriesRef.current?.setData([]);
+                    volSeriesRef.current?.setData([]);
+                    return;
+                }
+
+                const points = mapCandles(raw, selectedInterval.unit);
+                dataRef.current = points;
+                renderSeries(points, chartTypeRef.current);
+                chartRef.current?.timeScale().fitContent();
+            } catch (err: any) {
+                if (controller.signal.aborted || requestId !== requestIdRef.current) return;
+                if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') return;
+                console.error('Chart error:', err);
+                setError('Failed to load chart data');
+            } finally {
+                if (requestId === requestIdRef.current) setLoading(false);
+            }
+        };
+
+        load();
+        return () => controller.abort();
+    }, [instrumentKey, range, selectedInterval]);
+
+    // Chart type switch — reuse loaded data, keep the viewport where it was.
+    useEffect(() => {
+        const chart = chartRef.current;
+        if (!chart || dataRef.current.length === 0) return;
+        const visible = chart.timeScale().getVisibleLogicalRange();
+        suppressScrollRef.current = true;
+        renderSeries(dataRef.current, chartType);
+        if (visible) chart.timeScale().setVisibleLogicalRange(visible);
+        requestAnimationFrame(() => { suppressScrollRef.current = false; });
+    }, [chartType]);
+
+    // Live price — update the latest candle (or open a new bucket) as ticks arrive.
+    useEffect(() => {
+        if (livePrice == null || !Number.isFinite(livePrice) || !marketOpen) return;
+        const chart = chartRef.current;
+        const series = seriesRef.current;
+        const data = dataRef.current;
+        if (!chart || !series || data.length === 0) return;
+        if (lastLiveRef.current === livePrice) return;
+        lastLiveRef.current = livePrice;
+
+        const { unit, interval } = metaRef.current;
+        const last = data[data.length - 1];
+        let time: number | string = last._t;
+        let append = false;
+
+        if (isIntradayUnit(unit)) {
+            // Upstox buckets intraday candles from the 09:15 session open
+            // (30m → 09:15, 09:45…; 1h → 09:15, 10:15…), not from the clock hour.
+            const seconds = Number(interval) * (unit === 'minutes' ? 60 : 3600);
+            const now = Math.floor(Date.now() / 1000) + IST_OFFSET;
+            const sessionOpen = Math.floor(now / 86_400) * 86_400 + SESSION_OPEN_SECS;
+            if (now < sessionOpen) return;
+            const bucket = sessionOpen + Math.floor((now - sessionOpen) / seconds) * seconds;
+            if (bucket > (last._t as number)) {
+                time = bucket;
+                append = true;
+            }
+        } else if (unit === 'days') {
+            const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+            if (today > (last._t as string)) {
+                time = today;
+                append = true;
+            }
+        } else if (unit === 'weeks') {
+            const weekStart = istWeekStart();
+            if (weekStart > (last._t as string)) {
+                time = weekStart;
+                append = true;
+            }
+        } else if (unit === 'months') {
+            const monthStart = istMonthStart();
+            if (monthStart > (last._t as string)) {
+                time = monthStart;
+                append = true;
+            }
+        } else {
+            return;
+        }
+
+        const close = livePrice;
+        const open = append ? last.close : last.open;
+        const high = append ? close : Math.max(last.high, close);
+        const low = append ? close : Math.min(last.low, close);
+        const point: ChartPoint = append
+            ? { date: String(time), open, high, low, close, volume: 0, _t: time }
+            : { ...last, open, high, low, close };
+
+        const visible = chart.timeScale().getVisibleLogicalRange();
+        const wasAtRight = !visible || visible.to >= data.length - 2;
+
+        if (append) data.push(point);
+        else data[data.length - 1] = point;
+
+        if (seriesTypeRef.current === 'area') {
+            series.update({ time: time as any, value: close });
+        } else {
+            series.update({ time: time as any, open, high, low, close });
+        }
+
+        const c = getColors(isDarkRef.current);
+        volSeriesRef.current?.update({
+            time: time as any,
+            value: point.volume,
+            color: close >= open ? c.volPos : c.volNeg,
+        });
+
+        if (append && wasAtRight) chart.timeScale().scrollToRealTime();
+    }, [livePrice, marketOpen]);
+
+    function renderSeries(points: ChartPoint[], type: ChartType) {
+        const chart = chartRef.current;
+        if (!chart) return;
+
+        const c = getColors(isDarkRef.current);
+        chart.applyOptions({
+            timeScale: {
+                timeVisible: isIntradayUnit(metaRef.current.unit),
+                secondsVisible: false,
+            },
+        });
+
+        if (!seriesRef.current || seriesTypeRef.current !== type) {
+            if (seriesRef.current) {
+                chart.removeSeries(seriesRef.current);
+                seriesRef.current = null;
+            }
+            if (volSeriesRef.current) {
+                chart.removeSeries(volSeriesRef.current);
+                volSeriesRef.current = null;
+            }
+
+            if (type === 'area') {
+                seriesRef.current = chart.addSeries(AreaSeries, {
+                    lineColor: c.pos,
+                    topColor: c.areaTop,
+                    bottomColor: 'rgba(0,0,0,0)',
+                    lineWidth: 2,
+                    priceLineVisible: false,
+                });
+            } else {
+                seriesRef.current = chart.addSeries(CandlestickSeries, {
+                    upColor: c.pos,
+                    downColor: c.neg,
+                    borderVisible: false,
+                    wickUpColor: c.pos,
+                    wickDownColor: c.neg,
+                });
+            }
+            seriesTypeRef.current = type;
+
+            volSeriesRef.current = chart.addSeries(HistogramSeries, {
+                priceFormat: { type: 'volume' },
+                priceScaleId: 'vol',
+            });
+            chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.78, bottom: 0 } });
+        }
+
+        const series = seriesRef.current!;
+        if (type === 'area') {
+            series.setData(points.map((p) => ({ time: p._t as any, value: p.close })));
+        } else {
+            series.setData(
+                points.map((p) => ({
+                    time: p._t as any,
+                    open: p.open,
+                    high: p.high,
+                    low: p.low,
+                    close: p.close,
+                }))
+            );
+        }
+
+        volSeriesRef.current!.setData(
+            points.map((p) => ({
+                time: p._t as any,
+                value: p.volume,
+                color: p.close >= p.open ? c.volPos : c.volNeg,
+            }))
+        );
+    }
+
+    function loadOlder() {
+        if (loadingOlderRef.current || !hasMoreRef.current) return;
+        const current = dataRef.current;
+        if (current.length === 0) return;
+
+        const { unit, interval } = metaRef.current;
+        const oldestDate = current[0].date.slice(0, 10);
+        const toDate = shiftDate(oldestDate, -1);
+        const fromDate = shiftDate(toDate, -pageSpanDays(unit, interval));
+
+        const requestId = requestIdRef.current;
+        loadingOlderRef.current = true;
+        lastLoadAtRef.current = Date.now();
+        setLoadingOlder(true);
+
+        chartsApi
+            .history(instrumentKey, range, unit, interval, undefined, { fromDate, toDate })
+            .then((res) => {
+                if (requestId !== requestIdRef.current) return;
+                const raw = (res.data ?? []) as CandleData[];
+                const seen = new Set(current.map((p) => p._t));
+                const older = mapCandles(raw, unit).filter((p) => !seen.has(p._t));
+
+                // An empty page means we've walked past the start of the
+                // instrument's (or the upstream's) available history.
+                if (older.length === 0) {
+                    hasMoreRef.current = false;
+                    setHasMore(false);
+                    return;
+                }
+
+                const merged = older[older.length - 1]._t < current[0]._t
+                    ? [...older, ...current]
+                    : [...older, ...current].sort((a, b) => (a._t > b._t ? 1 : a._t < b._t ? -1 : 0));
+                dataRef.current = merged;
+
+                const chart = chartRef.current;
+                if (!chart) return;
+                const visible = chart.timeScale().getVisibleLogicalRange();
+                suppressScrollRef.current = true;
+                renderSeries(merged, chartTypeRef.current);
+                if (visible) {
+                    const anchorIdx = merged.findIndex((p) => p._t === current[0]._t);
+                    const added = anchorIdx >= 0 ? anchorIdx : merged.length - current.length;
+                    chart.timeScale().setVisibleLogicalRange({
+                        from: visible.from + added,
+                        to: visible.to + added,
+                    });
+                }
+                requestAnimationFrame(() => { suppressScrollRef.current = false; });
+            })
+            .catch(() => {
+                if (requestId !== requestIdRef.current) return;
+                // Transient failure — back off ~5s before the edge can retry.
+                lastLoadAtRef.current = Date.now() + 5_000;
+            })
+            .finally(() => {
+                if (requestId !== requestIdRef.current) return;
+                loadingOlderRef.current = false;
+                setLoadingOlder(false);
+            });
+    }
+
+    loadOlderRef.current = loadOlder;
 
     const handleRangeChange = (r: Range) => {
         setRange(r);
         setSelectedInterval(DEFAULT_INTERVAL[r]);
     };
 
-
-    // Main chart effect — isDark intentionally NOT in deps
-    useEffect(() => {
-        if (!containerRef.current) return;
-
-        // Tear down previous instance
-        if (chartRef.current) {
-            chartRef.current.remove();
-            chartRef.current = null;
-        }
-
-        const dark = isDarkRef.current;
-        const pos  = dark ? '#5ab870' : '#2e7d32';
-        const neg  = dark ? '#e06060' : '#c62828';
-
-        const chart = createChart(containerRef.current, {
-            ...getThemeOptions(dark),
-            crosshair: { mode: CrosshairMode.Normal },
-            timeScale: {
-                ...getThemeOptions(dark).timeScale,
-                timeVisible: selectedInterval.unit === 'minutes' || selectedInterval.unit === 'hours',
-                secondsVisible: false,
-            },
-            width:  containerRef.current.clientWidth,
-            height: 400,
-            handleScroll: true,
-            handleScale:  true,
-        });
-
-        chartRef.current = chart;
-
-        let aborted = false;
-        setLoading(true);
-        setError('');
-        setHovered(null);
-
-        const fetchData = async () => {
-            try {
-                const res = selectedInterval.isIntraday
-                    ? await chartsApi.intraday(instrumentKey, selectedInterval.unit, selectedInterval.interval)
-                    : await chartsApi.history(instrumentKey, range, selectedInterval.unit, selectedInterval.interval);
-
-                if (aborted || !chartRef.current) return;
-
-                const rawData = res.data;
-                if (!rawData?.length) {
-                    setError('No data available for this range');
-                    setLoading(false);
-                    return;
-                }
-
-                // Time mapper — JS Date correctly handles +05:30 offset, no manual IST math needed
-                const usesTimestamp = selectedInterval.unit === 'minutes' || selectedInterval.unit === 'hours';
-                const IST_OFFSET = 5.5 * 60 * 60; // 19800 seconds
-                const toTime = (d: typeof rawData[0]): any =>
-                    usesTimestamp
-                        ? Math.floor(new Date(d.date).getTime() / 1000) + IST_OFFSET
-                        : d.date.split('T')[0];
-
-                // Deduplicate by time key — prevents lightweight-charts assertion crash
-                const seen = new Set<string | number>();
-                const deduped = rawData.filter(d => {
-                    const key = toTime(d);
-                    if (seen.has(key)) return false;
-                    seen.add(key);
-                    return true;
-                });
-
-                const mapped = deduped.map(d => ({ ...d, _t: toTime(d) }));
-
-                // ── Main series ───────────────────────────────────────────────
-                if (chartType === 'area') {
-                    const series = chart.addSeries(AreaSeries, {
-                        lineColor: pos,
-                        topColor:    dark ? 'rgba(90,184,112,0.18)' : 'rgba(46,125,50,0.12)',
-                        bottomColor: 'rgba(0,0,0,0)',
-                        lineWidth: 2,
-                        priceLineVisible: false,
-                    });
-                    series.setData(mapped.map(d => ({ time: d._t, value: d.close })));
-
-                    chart.subscribeCrosshairMove(param => {
-                        if (!param.point || !param.seriesData.has(series)) { setHovered(null); return; }
-                        const idx = (param.logical ?? -1) as number;
-                        if (idx >= 0 && idx < mapped.length) {
-                            const d = mapped[idx];
-                            setHovered({ open: d.open, high: d.high, low: d.low, close: d.close, volume: d.volume });
-                        }
-                    });
-                } else {
-                    const series = chart.addSeries(CandlestickSeries, {
-                        upColor: pos, downColor: neg,
-                        borderVisible: false,
-                        wickUpColor: pos, wickDownColor: neg,
-                    });
-                    series.setData(mapped.map(d => ({
-                        time: d._t, open: d.open, high: d.high, low: d.low, close: d.close,
-                    })));
-
-                    chart.subscribeCrosshairMove(param => {
-                        if (!param.point || !param.seriesData.has(series)) { setHovered(null); return; }
-                        const sd  = param.seriesData.get(series) as any;
-                        const idx = (param.logical ?? -1) as number;
-                        const vol = idx >= 0 && idx < mapped.length ? mapped[idx].volume : undefined;
-                        if (sd) setHovered({ open: sd.open, high: sd.high, low: sd.low, close: sd.close, volume: vol });
-                    });
-                }
-
-                // ── Volume — 22% of chart height, high opacity ────────────────
-                const volSeries = chart.addSeries(HistogramSeries, {
-                    priceFormat: { type: 'volume' },
-                    priceScaleId: 'vol',
-                });
-                chart.priceScale('vol').applyOptions({
-                    scaleMargins: { top: 0.78, bottom: 0 },
-                });
-                volSeries.setData(mapped.map(d => ({
-                    time:  d._t,
-                    value: d.volume,
-                    color: d.close >= d.open
-                        ? (dark ? 'rgba(90,184,112,0.50)' : 'rgba(46,125,50,0.40)')
-                        : (dark ? 'rgba(224,96,96,0.50)'  : 'rgba(198,40,40,0.40)'),
-                })));
-
-                chart.timeScale().fitContent();
-            } catch (err) {
-                console.error('Chart error:', err);
-                if (!aborted) setError('Failed to load chart data');
-            } finally {
-                if (!aborted) setLoading(false);
-            }
-        };
-
-        fetchData();
-
-        const observer = new ResizeObserver(() => {
-            if (!containerRef.current || !chartRef.current) return;
-            const width = containerRef.current.clientWidth;
-            if (width > 0) chartRef.current.applyOptions({ width });
-        });
-        observer.observe(containerRef.current);
-
-        return () => {
-            aborted = true;
-            observer.disconnect();
-            if (chartRef.current) {
-                chartRef.current.remove();
-                chartRef.current = null;
-            }
-        };
-    }, [instrumentKey, range, selectedInterval, chartType]);
-    // ↑ isDark intentionally excluded — handled by the applyOptions effect above
-
     return (
         <div className="space-y-2">
 
-            {/* Top row — sub-interval buttons + fullscreen */}
+            {/* Top row — sub-interval buttons + live / scroll-back status */}
             <div className="flex items-center justify-between gap-2">
                 <div className="flex gap-1 flex-wrap">
                     {INTERVAL_OPTIONS[range].map(opt => (
@@ -321,6 +657,24 @@ export const StockChart = ({ instrumentKey }: { instrumentKey: string }) => {
                             {opt.label}
                         </button>
                     ))}
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
+                    {loadingOlder && (
+                        <span className="text-[9px] font-mono text-muted uppercase tracking-widest">
+                            Loading older…
+                        </span>
+                    )}
+                    {!loadingOlder && !loading && !error && hasMore && (
+                        <span className="text-[9px] font-mono text-muted uppercase tracking-widest">
+                            Scroll back for history
+                        </span>
+                    )}
+                    {marketOpen && (
+                        <span className="flex items-center gap-1 text-[9px] font-mono text-positive uppercase tracking-widest">
+                            <span className="h-1.5 w-1.5 rounded-full bg-positive animate-pulse" />
+                            Live
+                        </span>
+                    )}
                 </div>
             </div>
 
@@ -352,7 +706,7 @@ export const StockChart = ({ instrumentKey }: { instrumentKey: string }) => {
                     </div>
                 )}
                 {error && !loading && (
-                    <div className="flex items-center justify-center text-[12px] text-muted" style={{ height: 400 }}>
+                    <div className="absolute inset-0 z-10 flex items-center justify-center text-[12px] text-muted bg-base/60">
                         {error}
                     </div>
                 )}

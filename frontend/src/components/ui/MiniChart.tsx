@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { api } from '../../lib/api';
 
 // Production serves the API from a separate subdomain (api.stoxyfinance.app),
@@ -14,6 +14,64 @@ function resolveApiBase(): string {
         return 'https://api.stoxyfinance.app/api/v2';
     }
     return baked;
+}
+
+const SPARK_TTL_MS = 55_000;
+const sparkCache = new Map<string, { at: number; points: SparkPoint[] }>();
+const sparkInflight = new Map<string, Promise<SparkPoint[]>>();
+
+function sparkKey(instrumentKey: string, unit: string, interval: string) {
+  return `${instrumentKey}|${unit}|${interval}`;
+}
+
+function getCachedSpark(
+  instrumentKey: string,
+  unit: string,
+  interval: string,
+): SparkPoint[] | null {
+  const cached = sparkCache.get(sparkKey(instrumentKey, unit, interval));
+  return cached && Date.now() - cached.at < SPARK_TTL_MS ? cached.points : null;
+}
+
+async function fetchSparkPoints(
+  instrumentKey: string,
+  unit: string,
+  interval: string,
+): Promise<SparkPoint[]> {
+  const key = sparkKey(instrumentKey, unit, interval);
+  const cached = sparkCache.get(key);
+  if (cached && Date.now() - cached.at < SPARK_TTL_MS) return cached.points;
+
+  const inflight = sparkInflight.get(key);
+  if (inflight) return inflight;
+
+  const promise = (async () => {
+    const r = await api.get(`/charts/${encodeURIComponent(instrumentKey)}/intraday`, {
+      baseURL: resolveApiBase(),
+      params: { unit, interval },
+    });
+    const raw = r.data as any[];
+    const IST_OFFSET = 5.5 * 60 * 60;
+    const points: SparkPoint[] = Array.isArray(raw)
+      ? raw.map(d => ({
+          time: Math.floor(new Date(d.date).getTime() / 1000) + IST_OFFSET,
+          value: d.close,
+        }))
+      : [];
+    if (sparkCache.size >= 200) {
+      const oldest = sparkCache.keys().next().value;
+      if (oldest != null) sparkCache.delete(oldest);
+    }
+    sparkCache.set(key, { at: Date.now(), points });
+    return points;
+  })();
+
+  sparkInflight.set(key, promise);
+  try {
+    return await promise;
+  } finally {
+    sparkInflight.delete(key);
+  }
 }
 
 interface SparkPoint {
@@ -45,7 +103,7 @@ interface MiniChartProps {
  * Re-fetches every 60s so the line tracks the live tape. Falls back to a
  * neutral grey line if no data is available (e.g. indices without history).
  */
-export const MiniChart = ({
+const MiniChartBase = ({
   instrumentKey,
   color,
   height = 28,
@@ -53,36 +111,65 @@ export const MiniChart = ({
   interval = '1',
 }: MiniChartProps) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [points, setPoints] = useState<SparkPoint[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [points, setPoints] = useState<SparkPoint[]>(
+    () => getCachedSpark(instrumentKey, unit, interval) ?? []
+  );
+  const [loading, setLoading] = useState<boolean>(
+    () => getCachedSpark(instrumentKey, unit, interval) == null
+  );
   const [failed, setFailed] = useState(false);
+  const [visible, setVisible] = useState(false);
+  const prevKeyRef = useRef(sparkKey(instrumentKey, unit, interval));
+
+  // If the card is reused for a different instrument, swap in cached data
+  // immediately instead of showing the previous instrument's line.
+  useEffect(() => {
+    const key = sparkKey(instrumentKey, unit, interval);
+    if (key === prevKeyRef.current) return;
+    prevKeyRef.current = key;
+    const cached = getCachedSpark(instrumentKey, unit, interval);
+    setPoints(cached ?? []);
+    setLoading(cached == null);
+    setFailed(false);
+  }, [instrumentKey, unit, interval]);
+
+  // Defer the intraday fetch until the chart is near the viewport. Index grids
+  // can contain dozens of mini charts; this avoids firing all of them at once.
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisible(true);
+          io.disconnect();
+        }
+      },
+      { rootMargin: '200px' },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
 
   useEffect(() => {
-    if (!instrumentKey) return;
+    if (!instrumentKey || !visible) return;
 
     let cancelled = false;
-    const IST_OFFSET = 5.5 * 60 * 60;
 
     const fetchPoints = async () => {
+      if (document.hidden) return;
       try {
-        // Route through axios (same client as the rest of the app) but with the
-        // API base resolved at runtime so it never hits the static origin in prod.
-        const r = await api.get(`/charts/${encodeURIComponent(instrumentKey)}/intraday`, {
-            baseURL: resolveApiBase(),
-            params: { unit, interval },
-        });
-        const raw = r.data as any[];
-        if (cancelled || !Array.isArray(raw) || raw.length === 0) {
+        const mapped = await fetchSparkPoints(instrumentKey, unit, interval);
+        if (cancelled) return;
+        if (mapped.length === 0) {
           setFailed(true);
           setLoading(false);
           return;
         }
-
-        // Map to {time (epoch seconds UTC-adjusted), value (close)}
-        const mapped: SparkPoint[] = raw.map(d => ({
-          time: Math.floor(new Date(d.date).getTime() / 1000) + IST_OFFSET,
-          value: d.close,
-        }));
         setPoints(mapped);
         setLoading(false);
         setFailed(false);
@@ -96,12 +183,17 @@ export const MiniChart = ({
 
     fetchPoints();
     const id = setInterval(fetchPoints, 60_000);
+    const onVisibility = () => {
+      if (!document.hidden) fetchPoints();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
       cancelled = true;
       clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [instrumentKey, unit, interval]);
+  }, [instrumentKey, unit, interval, visible]);
 
   // Observe container width so SVG fills card width
   const [width, setWidth] = useState(0);
@@ -189,3 +281,5 @@ export const MiniChart = ({
     </div>
   );
 };
+
+export const MiniChart = memo(MiniChartBase);

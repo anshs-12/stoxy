@@ -3,6 +3,7 @@ import { stocksApi, tickerApi } from '../lib/api';
 import { marketSocket } from '../lib/marketSocket';
 import { getPrevClose } from '../lib/prevClose';
 import { usePrevCloseFix, recomputeChange } from './usePrevCloseFix';
+import { useCoalescedTicks } from './useCoalescedTicks';
 import type { StockSearchResult, LtpcData } from '../types';
 
 export interface TopStock extends StockSearchResult {
@@ -35,21 +36,24 @@ export const useTopStocks = (limit = 6) => {
     const load = useCallback(async () => {
         setLoading(true);
         try {
-            const found: StockSearchResult[] = [];
-
-            // Search each symbol; keep the first NSE match (highest priority)
-            for (const symbol of BLUE_CHIPS.slice(0, limit)) {
-                try {
+            // Search all symbols in parallel; keep the first NSE match by priority.
+            const results = await Promise.allSettled(
+                BLUE_CHIPS.slice(0, limit).map(async (symbol) => {
                     const r = await stocksApi.search(symbol, 0, 4);
-                    const match =
-                        r.data.content.find(s => s.stockSymbol === symbol && s.exchange === 'NSE') ||
-                        r.data.content.find(s => s.stockSymbol === symbol) ||
-                        r.data.content[0];
-                    if (match && !found.some(f => f.stockSymbol === match.stockSymbol)) {
-                        found.push(match);
-                    }
-                } catch {
-                    // skip on error
+                    return {symbol, content: r.data.content ?? []};
+                })
+            );
+
+            const found: StockSearchResult[] = [];
+            for (const result of results) {
+                if (result.status !== 'fulfilled') continue;
+                const {symbol, content} = result.value;
+                const match =
+                    content.find(s => s.stockSymbol === symbol && s.exchange === 'NSE') ||
+                    content.find(s => s.stockSymbol === symbol) ||
+                    content[0];
+                if (match && !found.some(f => f.stockSymbol === match.stockSymbol)) {
+                    found.push(match);
                 }
             }
 
@@ -87,33 +91,35 @@ export const useTopStocks = (limit = 6) => {
         load();
     }, [load]);
 
-    // Live updates via WebSocket
+    // Live updates via WebSocket — coalesced to one render per frame.
+    const pushTick = useCoalescedTicks((batch) => {
+        setStocks(prev => {
+            let changed = false;
+            const next = prev.map(s => {
+                const msg = batch.get(s.instrumentKey);
+                if (!msg || msg.ltp == null) return s;
+                const ltp = msg.ltp;
+                changed = true;
+                const cpVal = msg.cp ?? s.cp ?? ltp;
+                const change = ltp - cpVal;
+                const pChange = cpVal > 0 ? (change / cpVal) * 100 : 0;
+                return { ...s, ltp, cp: cpVal, change, pChange };
+            });
+            return changed ? next : prev;
+        });
+    });
+
     useEffect(() => {
         if (stocks.length === 0) return;
         const keys = stocks.map(s => s.instrumentKey);
         const wsUnsub = marketSocket.subscribe(keys, 'ltpc');
-        const tickUnsub = marketSocket.addTickListener(msg => {
-            const key = msg.instrumentKey;
-            if (!key) return;
-            const ltp = msg.ltp;
-            if (ltp == null) return;
-
-            setStocks(prev =>
-                prev.map(s => {
-                    if (s.instrumentKey !== key) return s;
-                    const cpVal = msg.cp ?? s.cp ?? ltp;
-                    const change = ltp - cpVal;
-                    const pChange = cpVal > 0 ? (change / cpVal) * 100 : 0;
-                    return { ...s, ltp, cp: cpVal, change, pChange };
-                })
-            );
-        });
+        const tickUnsub = marketSocket.addTickListener(pushTick);
 
         return () => {
             wsUnsub();
             tickUnsub();
         };
-    }, [stocks.length]);
+    }, [stocks.length, pushTick]);
 
     // ── Previous-close repair: fills stale cp (cp == ltp on closed days)
     // from candle history once per day, then patches change/pChange. ──

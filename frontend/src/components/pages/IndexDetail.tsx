@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
   Loader2,
@@ -20,12 +20,20 @@ import { useIndexDetail } from '../../hooks/useIndexDetail';
 import { useCandleStats, type DayStats } from '../../hooks/useCandleStats';
 import { useTheme } from '../../context/ThemeContext';
 import { analysisApi, classifyAnalysisError, type AnalysisError } from '../../lib/api';
-import { fmt, fmtCr, getChangeColor } from '../../lib/utils';
-import { StockChart } from '../ui/StockChart';
-import { AnalysisDialog } from '../ui/AnalysisDialog';
+import { fmt, fmtCr, getChangeColor, isMarketOpen } from '../../lib/utils';
 import { ComingSoon, Tooltip } from '../ui/ComingSoon';
 import { YearRangeCard } from '../ui/YearRangeCard';
 import type { IndexPriceInfo } from '../../types/market';
+
+// Start fetching the chart chunk as soon as this page loads, in parallel with
+// the page's data requests, instead of after the details arrive.
+const stockChartModule = import('../ui/StockChart');
+const StockChart = lazy(() =>
+  stockChartModule.then(m => ({ default: m.StockChart }))
+);
+const AnalysisDialog = lazy(() =>
+  import('../ui/AnalysisDialog').then(m => ({ default: m.AnalysisDialog }))
+);
 
 const AI_CREDITS_TIP = (
   <>
@@ -158,6 +166,7 @@ export const NSEIndexDetail = () => {
 
   const m = index.indexMetadataDTO;
   const adv = index.indexAdvanceDTO;
+  const marketOpen = isMarketOpen();
   const ltp = index.liveLtp;
   const prevClose = (() => {
     const cpSane = index.liveCp != null && ltp != null && Math.abs(index.liveCp - ltp) >= 0.005;
@@ -276,17 +285,19 @@ export const NSEIndexDetail = () => {
 
       {/* ── AI Analysis Panel (above chart, mounted only when activated) ── */}
       {showAnalysisPanel && (
-        <AnalysisDialog
-          open={analysisOpen}
-          onOpenChange={setAnalysisOpen}
-          onDismiss={dismissAnalysis}
-          title={`AI Analysis — ${index.indexName}`}
-          loading={analysisLoading}
-          error={analysisError}
-          content={analysisText}
-          generatedAt={analysisGeneratedAt}
-          onRetry={handleAnalyze}
-        />
+        <Suspense fallback={null}>
+          <AnalysisDialog
+            open={analysisOpen}
+            onOpenChange={setAnalysisOpen}
+            onDismiss={dismissAnalysis}
+            title={`AI Analysis — ${index.indexName}`}
+            loading={analysisLoading}
+            error={analysisError}
+            content={analysisText}
+            generatedAt={analysisGeneratedAt}
+            onRetry={handleAnalyze}
+          />
+        </Suspense>
       )}
 
       {/* ════════ BENTO ROW 1: Chart 75% + Index Info 25% ════════ */}
@@ -304,7 +315,9 @@ export const NSEIndexDetail = () => {
                 {exchange === 'BSE' ? 'BSE' : 'NSE'} · 1m – 10Y
               </span>
             </div>
-            <StockChart instrumentKey={index.instrumentKey} />
+            <Suspense fallback={<div className="h-[490px] skeleton animate-shimmer" />}>
+              <StockChart instrumentKey={index.instrumentKey} livePrice={ltp} marketOpen={marketOpen} />
+            </Suspense>
           </div>
         </div>
         <div className="col-span-12 lg:col-span-3">

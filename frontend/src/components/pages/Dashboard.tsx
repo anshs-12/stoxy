@@ -1,9 +1,10 @@
-import { useEffect, useState, useMemo } from 'react';
+import { prefetchIndex, prefetchOnIntent, prefetchStock } from '../../lib/prefetch';
+import { memo, useEffect, useState, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { RefreshCw, ArrowUpRight, ArrowRight } from 'lucide-react';
 import { useDashboard } from '../../hooks/useDashboard';
 import type { DashboardIndex } from '../../hooks/useDashboard';
-import { useTopStocks } from '../../hooks/useTopStocks';
+import { useTopStocks, type TopStock } from '../../hooks/useTopStocks';
 import { useTheme } from '../../context/ThemeContext';
 import { fmt, getChangeColor, isMarketOpen } from '../../lib/utils';
 import { AIInsight } from '../layout/AIInsight';
@@ -36,6 +37,162 @@ const SECTOR_COLORS = [
   '#f472b6', '#94a3b8',
 ];
 
+// Isolated so the market-open check doesn't re-render the whole dashboard.
+const MarketStatusPill = () => {
+  const [open, setOpen] = useState(isMarketOpen);
+
+  useEffect(() => {
+    const tick = () => setOpen(isMarketOpen());
+    const t = setInterval(() => {
+      if (!document.hidden) tick();
+    }, 30_000);
+    const onVisibility = () => {
+      if (!document.hidden) tick();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
+  return (
+    <div className="flex items-center gap-2 mb-4">
+      <div className={`h-2 w-2 rounded-full ${open ? 'bg-positive animate-pulse' : 'bg-muted'}`} />
+      <span className="text-[10px] font-mono uppercase tracking-widest text-muted">
+        {open ? 'Market Open' : 'Market Closed'}
+      </span>
+    </div>
+  );
+};
+
+const IndexTableRow = memo(function IndexTableRow({ idx }: { idx: DashboardIndex }) {
+  const navigate = useNavigate();
+  const isUp = (idx.pChange ?? 0) >= 0;
+
+  return (
+    <tr
+      onClick={() => navigate(`/index/${encodeURIComponent(idx.instrumentKey)}`)}
+      {...prefetchOnIntent(() => prefetchIndex(idx.instrumentKey))}
+      className="hover:bg-neutral transition-colors cursor-pointer group border-t border-border-light"
+    >
+      <td className="py-3 font-medium group-hover:text-accent transition-colors">{idx.indexName}</td>
+      <td className="py-3 text-muted text-[11px]">{idx.exchange}</td>
+      <td className="py-3 text-right text-muted-heavy">
+        {idx.ltp != null ? fmt(idx.ltp) : '—'}
+      </td>
+      <td className={`py-3 text-right font-medium ${getChangeColor(idx.change)}`}>
+        {idx.change != null ? `${isUp ? '+' : ''}${fmt(idx.change)}` : '—'}
+      </td>
+      <td className={`py-3 text-right font-medium ${getChangeColor(idx.pChange)}`}>
+        {idx.pChange != null ? `${isUp ? '+' : ''}${idx.pChange.toFixed(2)}%` : '—'}
+      </td>
+    </tr>
+  );
+});
+
+const IndexStripCard = memo(function IndexStripCard({
+  idx,
+  isDark,
+  delay,
+}: {
+  idx: DashboardIndex;
+  isDark: boolean;
+  delay: number;
+}) {
+  const isUp = (idx.pChange ?? 0) >= 0;
+  const changeColor = isUp
+    ? (isDark ? '#5ab870' : '#2e7d32')
+    : (isDark ? '#e06060' : '#c62828');
+
+  return (
+    <Link
+      to={`/index/${encodeURIComponent(idx.instrumentKey)}`}
+      {...prefetchOnIntent(() => prefetchIndex(idx.instrumentKey))}
+      className="group px-5 py-4 hover:bg-neutral transition-colors fade-in-up border-b md:border-b-0 border-border-light"
+      style={{ animationDelay: `${delay}s`, opacity: 0 }}
+    >
+      <div className="flex items-center justify-between gap-2 mb-2">
+        <div className="text-[10px] font-mono text-muted tracking-wider uppercase truncate">
+          {idx.indexName}
+        </div>
+        {idx.exchange && (
+          <span className={`flex-shrink-0 text-[8px] font-bold uppercase tracking-wider ${
+            idx.exchange === 'BSE' ? 'text-amber-500 dark:text-amber-400' : 'text-accent'
+          }`}>
+            {idx.exchange}
+          </span>
+        )}
+      </div>
+      {idx.ltp != null ? (
+        <>
+          <div className="text-[16px] font-mono font-semibold tracking-tight text-primary">
+            {fmt(idx.ltp)}
+          </div>
+          <div className={`flex items-center gap-1 text-[11px] font-mono font-medium mt-1 ${getChangeColor(idx.pChange)}`}>
+            <span>{isUp ? '↗' : '↘'}</span>
+            <span>{isUp ? '+' : ''}{idx.change?.toFixed(2)}</span>
+            <span className="text-muted">({isUp ? '+' : ''}{idx.pChange?.toFixed(2)}%)</span>
+          </div>
+          <div className="mt-2">
+            <MiniChart instrumentKey={idx.instrumentKey} color={changeColor} height={28} />
+          </div>
+        </>
+      ) : (
+        <div className="h-4 w-20 skeleton animate-shimmer mt-1" />
+      )}
+    </Link>
+  );
+});
+
+const TopStockCard = memo(function TopStockCard({
+  s,
+  isDark,
+}: {
+  s: TopStock;
+  isDark: boolean;
+}) {
+  const isUp = (s.pChange ?? 0) >= 0;
+  const changeColor = isUp
+    ? (isDark ? '#5ab870' : '#2e7d32')
+    : (isDark ? '#e06060' : '#c62828');
+
+  return (
+    <Link
+      to={`/stocks/${s.stockSymbol}`}
+      state={s}
+      {...prefetchOnIntent(() => prefetchStock(s.stockSymbol, s))}
+      className="bg-surface border border-border-light p-4 hover:border-accent transition-all group flex flex-col gap-2"
+    >
+      <div className="flex items-start justify-between mb-1">
+        <div className="text-[13px] font-mono font-semibold text-primary group-hover:text-accent transition-colors truncate">{s.stockSymbol}</div>
+        <ArrowUpRight className="h-3.5 w-3.5 text-muted opacity-0 group-hover:opacity-100 transition-opacity" />
+      </div>
+      <div className="text-[12px] text-muted truncate">{s.companyName || s.stockName}</div>
+      {s.ltp != null ? (
+        <>
+          <div className="text-[15px] font-mono font-semibold text-primary tracking-tight">
+            ₹{fmt(s.ltp)}
+          </div>
+          <div className={`text-[11px] font-mono font-medium ${getChangeColor(s.pChange)}`}>
+            {isUp ? '+' : ''}{s.pChange?.toFixed(2)}%
+          </div>
+          <div className="mt-auto pt-1">
+            <MiniChart instrumentKey={s.instrumentKey} color={changeColor} height={24} />
+          </div>
+        </>
+      ) : (
+        <div className="h-4 w-16 skeleton animate-shimmer" />
+      )}
+      {s.exchange && (
+        <div className="text-[9px] font-mono text-muted mt-1 uppercase tracking-wider truncate">
+          {s.exchange}
+        </div>
+      )}
+    </Link>
+  );
+});
+
 /* ── Dashboard Page ── */
 export const Dashboard = () => {
   const navigate = useNavigate();
@@ -43,13 +200,6 @@ export const Dashboard = () => {
   const { stocks: topStocks } = useTopStocks(6);
   const { isDark } = useTheme();
   const [mounted, setMounted] = useState(false);
-
-  const [marketOpen, setMarketOpen] = useState(isMarketOpen);
-
-  useEffect(() => {
-    const t = setInterval(() => setMarketOpen(isMarketOpen()), 1000);
-    return () => clearInterval(t);
-  }, []);
 
   useEffect(() => { setMounted(true); }, []);
 
@@ -146,12 +296,7 @@ export const Dashboard = () => {
     <div className="pb-12">
       {/* Hero */}
       <div className={`transition-all duration-700 ${mounted ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}>
-        <div className="flex items-center gap-2 mb-4">
-          <div className={`h-2 w-2 rounded-full ${marketOpen ? 'bg-positive animate-pulse' : 'bg-muted'}`} />
-          <span className="text-[10px] font-mono uppercase tracking-widest text-muted">
-            {marketOpen ? 'Market Open' : 'Market Closed'}
-          </span>
-        </div>
+        <MarketStatusPill />
         <div className="flex items-end justify-between">
           <div>
             <h1 className="text-4xl font-heading font-light tracking-tight text-primary">Market Overview</h1>
@@ -174,50 +319,9 @@ export const Dashboard = () => {
       {/* Index Strip — single horizontal strip with mini sparklines */}
       <div className="bg-surface border border-border-light mt-8 divide-x divide-border-light overflow-hidden">
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
-          {stripIndices.map((idx: DashboardIndex, i) => {
-            const isUp = (idx.pChange ?? 0) >= 0;
-            const changeColor = isUp
-              ? (isDark ? '#5ab870' : '#2e7d32')
-              : (isDark ? '#e06060' : '#c62828');
-            return (
-              <Link
-                to={`/index/${encodeURIComponent(idx.instrumentKey)}`}
-                key={idx.instrumentKey}
-                className="group px-5 py-4 hover:bg-neutral transition-colors fade-in-up border-b md:border-b-0 border-border-light"
-                style={{ animationDelay: `${i * 0.08}s`, opacity: 0 }}
-              >
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <div className="text-[10px] font-mono text-muted tracking-wider uppercase truncate">
-                    {idx.indexName}
-                  </div>
-                  {idx.exchange && (
-                    <span className={`flex-shrink-0 text-[8px] font-bold uppercase tracking-wider ${
-                      idx.exchange === 'BSE' ? 'text-amber-500 dark:text-amber-400' : 'text-accent'
-                    }`}>
-                      {idx.exchange}
-                    </span>
-                  )}
-                </div>
-                {idx.ltp != null ? (
-                  <>
-                    <div className="text-[16px] font-mono font-semibold tracking-tight text-primary">
-                      {fmt(idx.ltp)}
-                    </div>
-                    <div className={`flex items-center gap-1 text-[11px] font-mono font-medium mt-1 ${getChangeColor(idx.pChange)}`}>
-                      <span>{isUp ? '↗' : '↘'}</span>
-                      <span>{isUp ? '+' : ''}{idx.change?.toFixed(2)}</span>
-                      <span className="text-muted">({isUp ? '+' : ''}{idx.pChange?.toFixed(2)}%)</span>
-                    </div>
-                    <div className="mt-2">
-                      <MiniChart instrumentKey={idx.instrumentKey} color={changeColor} height={28} />
-                    </div>
-                  </>
-                ) : (
-                  <div className="h-4 w-20 skeleton animate-shimmer mt-1" />
-                )}
-              </Link>
-            );
-          })}
+          {stripIndices.map((idx, i) => (
+            <IndexStripCard key={idx.instrumentKey} idx={idx} isDark={isDark} delay={i * 0.08} />
+          ))}
         </div>
       </div>
 
@@ -267,28 +371,9 @@ export const Dashboard = () => {
             <div className="max-h-[320px] overflow-y-auto">
               <table className="w-full text-[13px] font-mono">
                 <tbody>
-                  {indices.map((idx: DashboardIndex) => {
-                    const isUp = (idx.pChange ?? 0) >= 0;
-                    return (
-                      <tr
-                        key={idx.instrumentKey}
-                        onClick={() => navigate(`/index/${encodeURIComponent(idx.instrumentKey)}`)}
-                        className="hover:bg-neutral transition-colors cursor-pointer group border-t border-border-light"
-                      >
-                        <td className="py-3 font-medium group-hover:text-accent transition-colors">{idx.indexName}</td>
-                        <td className="py-3 text-muted text-[11px]">{idx.exchange}</td>
-                        <td className="py-3 text-right text-muted-heavy">
-                          {idx.ltp != null ? fmt(idx.ltp) : '—'}
-                        </td>
-                        <td className={`py-3 text-right font-medium ${getChangeColor(idx.change)}`}>
-                          {idx.change != null ? `${isUp ? '+' : ''}${fmt(idx.change)}` : '—'}
-                        </td>
-                        <td className={`py-3 text-right font-medium ${getChangeColor(idx.pChange)}`}>
-                          {idx.pChange != null ? `${isUp ? '+' : ''}${idx.pChange.toFixed(2)}%` : '—'}
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {indices.map(idx => (
+                    <IndexTableRow key={idx.instrumentKey} idx={idx} />
+                  ))}
                 </tbody>
               </table>
             </div>
@@ -316,46 +401,9 @@ export const Dashboard = () => {
               <div key={i} className="bg-surface border border-border-light p-4 h-32 skeleton animate-shimmer" />
             ))
           ) : (
-            topStocks.map(s => {
-              const isUp = (s.pChange ?? 0) >= 0;
-              const changeColor = isUp
-                ? (isDark ? '#5ab870' : '#2e7d32')
-                : (isDark ? '#e06060' : '#c62828');
-              return (
-                <Link
-                  key={s.stockSymbol}
-                  to={`/stocks/${s.stockSymbol}`}
-                  state={s}
-                  className="bg-surface border border-border-light p-4 hover:border-accent transition-all group flex flex-col gap-2"
-                >
-                  <div className="flex items-start justify-between mb-1">
-                    <div className="text-[13px] font-mono font-semibold text-primary group-hover:text-accent transition-colors truncate">{s.stockSymbol}</div>
-                    <ArrowUpRight className="h-3.5 w-3.5 text-muted opacity-0 group-hover:opacity-100 transition-opacity" />
-                  </div>
-                  <div className="text-[12px] text-muted truncate">{s.companyName || s.stockName}</div>
-                  {s.ltp != null ? (
-                    <>
-                      <div className="text-[15px] font-mono font-semibold text-primary tracking-tight">
-                        ₹{fmt(s.ltp)}
-                      </div>
-                      <div className={`text-[11px] font-mono font-medium ${getChangeColor(s.pChange)}`}>
-                        {isUp ? '+' : ''}{s.pChange?.toFixed(2)}%
-                      </div>
-                      <div className="mt-auto pt-1">
-                        <MiniChart instrumentKey={s.instrumentKey} color={changeColor} height={24} />
-                      </div>
-                    </>
-                  ) : (
-                    <div className="h-4 w-16 skeleton animate-shimmer" />
-                  )}
-                  {s.exchange && (
-                    <div className="text-[9px] font-mono text-muted mt-1 uppercase tracking-wider truncate">
-                      {s.exchange}
-                    </div>
-                  )}
-                </Link>
-              );
-            })
+            topStocks.map(s => (
+              <TopStockCard key={s.stockSymbol} s={s} isDark={isDark} />
+            ))
           )}
         </div>
       </div>

@@ -1,7 +1,7 @@
 /**
  * useLiveTicker.ts
  *
- * Thin wrapper around the shared TickerContext LTPC subscription.
+ * Thin wrapper around the self-contained LTPC WebSocket subscription.
  * Previously polled REST every 2 s; now receives WebSocket push ticks.
  */
 

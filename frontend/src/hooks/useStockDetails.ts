@@ -3,66 +3,66 @@ import { stocksApi, portfolioApi, watchlistApi, tickerApi } from '../lib/api';
 import { StockDetail, WatchlistSummary } from '../types';
 import { useToast } from '../context/ToastContext';
 import { marketSocket } from '../lib/marketSocket';
+import { readPersisted, writePersisted } from '../lib/persist';
+import { initialExchangeFor, resolveStockPayload, type Exchange } from '../lib/stockPayload';
+import { useCoalescedTicks } from './useCoalescedTicks';
+
+// Last-seen page data, shown instantly on a repeat visit while fresh data loads.
+interface CachedStock {
+  stock: StockDetail;
+  ltp: number | null;
+  ltt: number | null;
+  cp: number | null;
+}
+
+const cacheKeyFor = (symbol: string, exchange: Exchange) => `stock:${symbol.toUpperCase()}:${exchange}`;
 
 export const useStockDetails = (symbol: string | undefined, preloadedState?: any) => {
-  const initialExchange: 'NSE' | 'BSE' = preloadedState?.exchange === 'BSE' ? 'BSE' : 'NSE';
-  const [exchange, setExchange] = useState<'NSE' | 'BSE'>(initialExchange);
+  const initialExchange = initialExchangeFor(preloadedState);
+  // Read once on mount so the first render already shows cached data (no spinner flash).
+  const [initialCache] = useState(() => symbol ? readPersisted<CachedStock>(cacheKeyFor(symbol, initialExchange)) : null);
+  const [exchange, setExchange] = useState<Exchange>(initialExchange);
   const [switchError, setSwitchError] = useState<string | null>(null);
-  const [stock, setStock] = useState<StockDetail | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [stock, setStock] = useState<StockDetail | null>(initialCache?.stock ?? null);
+  const [loading, setLoading] = useState(!initialCache);
   const [error, setError] = useState('');
   const [watchlists, setWatchlists] = useState<WatchlistSummary[]>([]);
   const [wlLoading, setWlLoading] = useState(false);
-  const [ltp, setLtp] = useState<number | null>(null);
-  const [ltt, setLtt] = useState<number | null>(null);   // last traded timestamp (ms)
-  const [cp, setCp] = useState<number | null>(null);     // previous close
-  const instrumentKeyRef = useRef<string | null>(null);
+  const [ltp, setLtp] = useState<number | null>(initialCache?.ltp ?? null);
+  const [ltt, setLtt] = useState<number | null>(initialCache?.ltt ?? null);   // last traded timestamp (ms)
+  const [cp, setCp] = useState<number | null>(initialCache?.cp ?? null);     // previous close
+  const instrumentKeyRef = useRef<string | null>(initialCache?.stock.instrumentKey || null);
   const { addToast } = useToast();
 
   const loadStock = useCallback(async () => {
     if (!symbol) return;
-    setLoading(true);
+    const cacheKey = cacheKeyFor(symbol, exchange);
+    const cached = readPersisted<CachedStock>(cacheKey);
+    if (cached) {
+      // Stale-while-revalidate: show the last-seen data now, refresh below.
+      setStock(cached.stock);
+      instrumentKeyRef.current = cached.stock.instrumentKey || null;
+      setLtp(cached.ltp);
+      setLtt(cached.ltt);
+      setCp(cached.cp);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError('');
     try {
-      let payload: {
-        stockName?: string; stockSymbol: string; companyName?: string;
-        exchange?: string; instrumentKey?: string; isin?: string;
-      };
-
-      if (preloadedState?.isin) {
-        payload = {
-          stockName: preloadedState.stockName,
-          stockSymbol: preloadedState.stockSymbol,
-          companyName: preloadedState.companyName,
-          exchange: preloadedState.exchange,
-          instrumentKey: preloadedState.instrumentKey,
-          isin: preloadedState.isin,
-        };
-      } else {
-        const searchRes = await stocksApi.search(symbol, 0, 1);
-        const found = searchRes.data.content?.[0];
-        if (!found) {
-          setError(`Stock "${symbol}" not found.`);
-          setLoading(false);
-          return;
-        }
-        payload = {
-          stockName: found.stockName,
-          stockSymbol: found.stockSymbol,
-          companyName: found.companyName,
-          exchange: found.exchange,
-          instrumentKey: found.instrumentKey,
-          isin: found.isin,
-        };
+      const payload = await resolveStockPayload(symbol, preloadedState, exchange);
+      if (!payload) {
+        setError(`Stock "${symbol}" not found.`);
+        return;
       }
 
-      // Force the active exchange's instrument key (NSE_EQ|ISIN / BSE_EQ|ISIN)
-      if (payload.instrumentKey && payload.isin) {
-        const exchangeKey = `${exchange}_EQ|${payload.isin}`;
-        if (exchangeKey !== payload.instrumentKey) {
-          payload = { ...payload, exchange, instrumentKey: exchangeKey };
-        }
-      }
+      // The LTPC snapshot only needs the instrument key, which we already know
+      // from the payload — start it alongside the details request.
+      const snapshotKey = payload.instrumentKey;
+      const snapshot = snapshotKey
+        ? tickerApi.getLtpcSnapshot(snapshotKey).catch(() => null) // non-fatal — market may be closed
+        : Promise.resolve(null);
 
       const r = await stocksApi.getDetails(payload);
       setStock(r.data);
@@ -70,32 +70,40 @@ export const useStockDetails = (symbol: string | undefined, preloadedState?: any
       const key = r.data.instrumentKey;
       instrumentKeyRef.current = key || null;
 
-      // ── Initial REST snapshot (before WebSocket ticks start arriving) ──
+      let live: { ltp: number | null; ltt: number | null; cp: number | null } | null = null;
       if (key) {
-        try {
-          const t = await tickerApi.getLtpc([key]);
-          const live = t.data?.[key];
-          if (live?.ltp != null) {
-            setLtp(Number(live.ltp));
-            setLtt(live.ltt ? Number(live.ltt) : null);
-            setCp(live.cp != null ? Number(live.cp) : null);
-          }
-        } catch {
-          // non-fatal — market may be closed
+        const t = key === snapshotKey
+          ? await snapshot
+          : await tickerApi.getLtpcSnapshot(key).catch(() => null);
+        const tick = t?.data?.[key];
+        if (tick?.ltp != null) {
+          live = {
+            ltp: Number(tick.ltp),
+            ltt: tick.ltt ? Number(tick.ltt) : null,
+            cp: tick.cp != null ? Number(tick.cp) : null,
+          };
+          setLtp(live.ltp);
+          setLtt(live.ltt);
+          setCp(live.cp);
         }
       }
+      writePersisted<CachedStock>(cacheKey, {
+        stock: r.data,
+        ltp: live?.ltp ?? cached?.ltp ?? null,
+        ltt: live?.ltt ?? cached?.ltt ?? null,
+        cp: live?.cp ?? cached?.cp ?? null,
+      });
     } catch (err: any) {
+      const status = err?.response?.status;
       if (exchange !== initialExchange) {
         // the requested exchange has no instrument for this stock — revert
         setSwitchError(`${exchange} stock does not exist for ${symbol}.`);
         setExchange(initialExchange);
-      } else {
-        const status = err?.response?.status;
-        if (status === 404) {
-          setError(`Stock "${symbol}" not found.`);
-        } else {
-          setError('Failed to load stock data. Please try again.');
-        }
+      } else if (status === 404) {
+        setError(`Stock "${symbol}" not found.`);
+      } else if (!cached) {
+        // With cached data on screen, a failed refresh keeps showing it.
+        setError('Failed to load stock data. Please try again.');
       }
     } finally {
       setLoading(false);
@@ -126,20 +134,23 @@ export const useStockDetails = (symbol: string | undefined, preloadedState?: any
   // Subscribe to fullFeed for the stock detail page (OHLC + depth).
   // Falls back gracefully: if market is closed (code 4000) the WebSocket is
   // not retried and we keep displaying the REST snapshot loaded above.
+  const pushTick = useCoalescedTicks((batch) => {
+    const key = instrumentKeyRef.current;
+    if (!key) return;
+    const msg = batch.get(key);
+    if (!msg) return;
+    if (msg.ltp != null) setLtp(Number(msg.ltp));
+    if (msg.ltt != null) setLtt(Number(msg.ltt));
+    if (msg.cp != null) setCp(Number(msg.cp));
+  });
+
   useEffect(() => {
     const key = instrumentKeyRef.current;
     if (!key) return;
 
     // Subscribe returns an unsubscribe function
     const wsUnsub = marketSocket.subscribe([key], 'fullFeed');
-
-    // Listen for incoming tick messages for this key
-    const tickUnsub = marketSocket.addTickListener(msg => {
-      if (msg.instrumentKey !== key) return;
-      if (msg.ltp != null) setLtp(Number(msg.ltp));
-      if (msg.ltt != null) setLtt(Number(msg.ltt));
-      if (msg.cp != null) setCp(Number(msg.cp));
-    });
+    const tickUnsub = marketSocket.addTickListener(pushTick);
 
     return () => {
       wsUnsub();
@@ -147,7 +158,7 @@ export const useStockDetails = (symbol: string | undefined, preloadedState?: any
     };
   // Re-run when instrumentKey is resolved (stock loads asynchronously)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stock?.instrumentKey]);
+  }, [stock?.instrumentKey, pushTick]);
 
   const addToWatchlist = async (wlId: number, wlName: string) => {
     if (!symbol || !stock) return false;

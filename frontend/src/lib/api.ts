@@ -1,4 +1,4 @@
-import axios from 'axios';
+import {createHttp, CanceledError} from './http';
 import type {
     IndexDetail,
     IndexSearchResponse,
@@ -23,7 +23,7 @@ import type {
 // In prod, the deployed frontend should be served from the same origin or point to the live URL
 const BASE_URL = import.meta.env.VITE_API_URL ?? '/api/v2';
 
-export const api = axios.create({
+export const api = createHttp({
     baseURL: BASE_URL,
     withCredentials: true,          // sends the HttpOnly JWT cookie automatically
     headers: {'Content-Type': 'application/json'},
@@ -62,7 +62,7 @@ export function classifyAnalysisError(err: unknown): AnalysisError {
     const code: string | undefined = e?.response?.data?.error;
 
     if (status === 429 || code === 'RATE_LIMIT_EXCEEDED') {
-        // RateLimitFilter doesn't currently set Retry-After, but read it if present.
+        // RateLimitFilter sends Retry-After (seconds) on 429.
         const retryAfterHeader = e?.response?.headers?.['retry-after'];
         const retryAfterSeconds = retryAfterHeader ? Number(retryAfterHeader) : null;
         return { kind: 'rate_limit', retryAfterSeconds, raw };
@@ -80,24 +80,134 @@ export function classifyAnalysisError(err: unknown): AnalysisError {
 }
 
 // ── No global 401 redirect ──
-// Route protection is handled by <AuthGate> at the router level.
-// A global redirect here would incorrectly send users to /login when public
-// pages (StockDetails, Dashboard) make background calls to auth-required
-// endpoints (e.g. /watchlist/ to fetch the "Add to watchlist" dropdown).
-// Individual hooks already catch errors silently via try/catch.
-api.interceptors.response.use(
-    (res) => res,
-    (err: any) => Promise.reject(err)
-);
+// Route protection is handled by <AuthGate> at the router level. Public pages
+// make background calls to auth-required endpoints (e.g. /watchlist/), and
+// individual hooks already catch those errors. 429 retries for GETs (honouring
+// Retry-After) live in the http client.
+
+// ── Lightweight in-memory request cache ──
+// Dedupes in-flight GETs and keeps short-lived responses so mounting two
+// components that need the same data (chart + candle stats, dashboard
+// remounts, search-as-you-type) hits the backend once. Only read-only,
+// idempotent endpoints are wrapped. Live ticker endpoints stay uncached.
+interface CachedResponse<T> {
+    value: T;
+    at: number;
+}
+
+const SEARCH_TTL_MS = 5 * 60_000;
+const DETAIL_TTL_MS = 5 * 60_000;
+const INDEX_DETAIL_TTL_MS = 30_000;
+const INTRADAY_TTL_MS = 8_000;
+const LTPC_SNAPSHOT_TTL_MS = 5_000;
+const HISTORY_TTL_MS = 60_000;
+const MARKET_STATUS_TTL_MS = 10_000;
+const HOLIDAYS_TTL_MS = 60 * 60_000;
+
+const responseCache = new Map<string, CachedResponse<unknown>>();
+const MAX_CACHE_ENTRIES = 120;
+
+// One shared network request per key. Each caller may pass its own AbortSignal:
+// aborting only detaches that caller. The underlying request is cancelled only
+// once every signal-bearing caller has aborted (callers without a signal keep it
+// alive). This stops one component's abort (route change, StrictMode remount,
+// fast timeframe toggling) from failing the same request for everyone else.
+interface PendingRequest {
+    promise: Promise<unknown>;
+    controller: AbortController;
+    waiters: number;
+}
+const inFlight = new Map<string, PendingRequest>();
+
+export interface CachedRequestOptions {
+    force?: boolean;
+    signal?: AbortSignal;
+}
+
+export function cachedRequest<T>(
+    key: string,
+    ttlMs: number,
+    fetcher: (signal: AbortSignal) => Promise<T>,
+    {force = false, signal}: CachedRequestOptions = {}
+): Promise<T> {
+    if (signal?.aborted) return Promise.reject(new CanceledError());
+
+    const hit = responseCache.get(key);
+    if (!force && hit && Date.now() - hit.at < ttlMs) {
+        // Refresh recency for a tiny LRU effect.
+        responseCache.delete(key);
+        responseCache.set(key, hit);
+        return Promise.resolve(hit.value as T);
+    }
+
+    let entry = inFlight.get(key);
+    if (!entry || force) {
+        const controller = new AbortController();
+        const created: PendingRequest = {promise: Promise.resolve(), controller, waiters: 0};
+        created.promise = fetcher(controller.signal)
+            .then((value) => {
+                if (responseCache.size >= MAX_CACHE_ENTRIES) {
+                    const oldest = responseCache.keys().next().value;
+                    if (oldest !== undefined) responseCache.delete(oldest);
+                }
+                responseCache.set(key, {value, at: Date.now()});
+                return value;
+            })
+            .finally(() => {
+                if (inFlight.get(key) === created) inFlight.delete(key);
+            });
+        inFlight.set(key, created);
+        entry = created;
+    }
+
+    const shared = entry;
+    shared.waiters += 1;
+    if (!signal) {
+        // A caller that can't cancel pins the request for good.
+        shared.waiters = Number.POSITIVE_INFINITY;
+        return shared.promise as Promise<T>;
+    }
+
+    return new Promise<T>((resolve, reject) => {
+        const onAbort = () => {
+            shared.waiters -= 1;
+            if (shared.waiters <= 0) {
+                if (inFlight.get(key) === shared) inFlight.delete(key);
+                shared.controller.abort();
+            }
+            reject(new CanceledError());
+        };
+        signal.addEventListener('abort', onAbort, {once: true});
+        (shared.promise as Promise<T>).then(
+            (value) => {
+                signal.removeEventListener('abort', onAbort);
+                resolve(value);
+            },
+            (err) => {
+                signal.removeEventListener('abort', onAbort);
+                reject(err);
+            }
+        );
+    });
+}
 
 // ── Index Endpoints ──
 // GET /index/search?query=SENSEX  → { indexSearchDTOList: [...] }
 // GET /index/search/{instrumentKey} → IndexDetailResponseDTO
 export const indexApi = {
-    search: (query: string) =>
-        api.get<IndexSearchResponse>('/index/search', {params: {query}}),
+    search: (query: string, signal?: AbortSignal) =>
+        cachedRequest(
+            `index-search:${query.trim().toLowerCase()}`,
+            SEARCH_TTL_MS,
+            (s) => api.get<IndexSearchResponse>('/index/search', {params: {query}, signal: s}),
+            {signal}
+        ),
     getByInstrumentKey: (instrumentKey: string) =>
-        api.get<IndexDetail>(`/index/search/${encodeURIComponent(instrumentKey)}`),
+        cachedRequest(
+            `index-detail:${instrumentKey}`,
+            INDEX_DETAIL_TTL_MS,
+            (s) => api.get<IndexDetail>(`/index/search/${encodeURIComponent(instrumentKey)}`, {signal: s})
+        ),
 };
 
 // ── Stock Endpoints ──
@@ -105,10 +215,17 @@ export const indexApi = {
 // POST /stocks/details body: StockSearchDTO → StockDetailResponseDTO
 // GET  /stocks/search/screen?minPe=...&maxPe=...&sector=...&industry=...&pageNumber=...&pageSize=...&sortBy=...&sortOrder=...
 export const stocksApi = {
-    search: (query: string, page = 0, size = 10) =>
-        api.get<StockSearchResponse>('/stocks/search', {
-            params: {query, pageNumber: page, pageSize: size},
-        }),
+    search: (query: string, page = 0, size = 10, signal?: AbortSignal) =>
+        cachedRequest(
+            `stock-search:${query.trim().toLowerCase()}:${page}:${size}`,
+            SEARCH_TTL_MS,
+            (s) =>
+                api.get<StockSearchResponse>('/stocks/search', {
+                    params: {query, pageNumber: page, pageSize: size},
+                    signal: s,
+                }),
+            {signal}
+        ),
 
     // Full StockSearchDTO: { stockName, stockSymbol, companyName, exchange, instrumentKey, isin }
     getDetails: (searchDTO: {
@@ -118,7 +235,12 @@ export const stocksApi = {
         exchange?: string;
         instrumentKey?: string;
         isin?: string;
-    }) => api.post<StockDetail>('/stocks/details', searchDTO),
+    }) =>
+        cachedRequest(
+            `stock-details:${searchDTO.instrumentKey ?? ''}:${searchDTO.exchange ?? ''}:${searchDTO.isin ?? ''}:${searchDTO.stockSymbol}`,
+            DETAIL_TTL_MS,
+            (s) => api.post<StockDetail>('/stocks/details', searchDTO, {signal: s})
+        ),
 
     screen: (params: {
         minPe?: number;
@@ -129,7 +251,12 @@ export const stocksApi = {
         pageSize?: number;
         sortBy?: string;
         sortOrder?: string;
-    }) => api.get<ScreenerResponse>('/stocks/search/screen', {params}),
+    }) =>
+        cachedRequest(
+            `stock-screen:${JSON.stringify(params)}`,
+            30_000,
+            (s) => api.get<ScreenerResponse>('/stocks/search/screen', {params, signal: s})
+        ),
 };
 
 // ── Watchlist Endpoints ──
@@ -187,6 +314,19 @@ export const tickerApi = {
                 return parts.join('&');
             },
         }),
+
+    // Single-key snapshot for opening a detail page. Cached briefly so a hover
+    // prefetch and the page's own mount request share one call; live ticks
+    // take over from the WebSocket right after.
+    getLtpcSnapshot: (instrumentKey: string) =>
+        cachedRequest(
+            `ltpc-snapshot:${instrumentKey}`,
+            LTPC_SNAPSHOT_TTL_MS,
+            (s) => api.get<Record<string, LtpcData>>('/ticker/live/ltpc', {
+                params: {instrumentKeyList: [instrumentKey]},
+                signal: s,
+            })
+        ),
 
     getFullFeed: (instrumentKeys: string[]) =>
         api.get<Record<string, FullFeedData>>('/ticker/live/fullFeed', {
@@ -255,8 +395,20 @@ export const portfolioApi = {
 // GET /market/status → MarketStatusResponse { isOpen, nextOpeningTime, ... }
 // GET /market/holidays → MarketHolidayResponse[] { date, holidayName }
 export const marketApi = {
-    getStatus: () => api.get<MarketStatus>('/market/status'),
-    getHolidays: () => api.get<MarketHoliday[]>('/market/holidays'),
+    getStatus: (force = false) =>
+        cachedRequest(
+            'market-status',
+            MARKET_STATUS_TTL_MS,
+            (s) => api.get<MarketStatus>('/market/status', {signal: s}),
+            {force}
+        ),
+    getHolidays: (force = false) =>
+        cachedRequest(
+            'market-holidays',
+            HOLIDAYS_TTL_MS,
+            (s) => api.get<MarketHoliday[]>('/market/holidays', {signal: s}),
+            {force}
+        ),
 };
 
 // ── Auth Endpoints ──
@@ -267,7 +419,7 @@ export const authApi = {
     logout: () => api.get('/auth/logout', { withCredentials: true }),
 };
 
-// ?? Chart Types ??
+// ── Chart Types ──
 export interface CandleData {
     date: string;
     open: number;
@@ -277,18 +429,50 @@ export interface CandleData {
     volume: number;
 }
 
-// ?? Charts Endpoints ??
-// GET /charts/{instrumentKey}/intraday?unit=minutes&interval=15
-// GET /charts/{instrumentKey}/history?range=1M&unit=day&interval=1
-export const chartsApi = {
-    intraday: (instrumentKey: string, unit = 'minutes', interval = '15') =>
-        api.get(`/charts/${encodeURIComponent(instrumentKey)}/intraday`, { params: { unit, interval } }),
+export interface HistoryWindow {
+    /** yyyy-MM-dd, inclusive. When set, overrides `range` on the backend. */
+    fromDate?: string;
+    /** yyyy-MM-dd, inclusive. */
+    toDate?: string;
+}
 
-    history: (instrumentKey: string, range = '1M', unit = 'days', interval = '1') =>
-        api.get(`/charts/${encodeURIComponent(instrumentKey)}/history`, { params: { range, unit, interval } }),
+// The candle interval StockChart opens with (1D range → 1m candles). Hover
+// prefetch requests exactly this so the chart's first load is a cache hit;
+// keep in step with DEFAULT_INTERVAL['1D'] in StockChart.
+export const INITIAL_CHART_INTERVAL = {unit: 'minutes', interval: '1'} as const;
+
+// ── Charts Endpoints ──
+// GET /charts/{instrumentKey}/intraday?unit=minutes&interval=15
+// GET /charts/{instrumentKey}/history?range=1M&unit=days&interval=1[&fromDate=..&toDate=..]
+export const chartsApi = {
+    intraday: (instrumentKey: string, unit = 'minutes', interval = '15', signal?: AbortSignal) =>
+        cachedRequest(
+            `chart-intraday:${instrumentKey}:${unit}:${interval}`,
+            INTRADAY_TTL_MS,
+            (s) => api.get<CandleData[]>(`/charts/${encodeURIComponent(instrumentKey)}/intraday`, {params: {unit, interval}, signal: s}),
+            {signal}
+        ),
+
+    history: (
+        instrumentKey: string,
+        range = '1M',
+        unit = 'days',
+        interval = '1',
+        signal?: AbortSignal,
+        dates: HistoryWindow = {}
+    ) =>
+        cachedRequest(
+            `chart-history:${instrumentKey}:${range}:${unit}:${interval}:${dates.fromDate ?? ''}:${dates.toDate ?? ''}`,
+            HISTORY_TTL_MS,
+            (s) => api.get<CandleData[]>(`/charts/${encodeURIComponent(instrumentKey)}/history`, {
+                params: {range, unit, interval, ...dates},
+                signal: s,
+            }),
+            {signal}
+        ),
 };
 
-// ?? Analysis Endpoints (LLM-powered, slow) ??
+// ── Analysis Endpoints (LLM-powered, slow) ──
 // POST /analyze/stock body: StockSearchDTO → String (LLM prose)
 // POST /analyze/index  body: IndexSearchDTO → String (LLM prose)
 // These hit Tavily + ChatClient; default 30s timeout is too short.

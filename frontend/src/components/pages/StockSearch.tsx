@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react';
+import { prefetchIndex, prefetchOnIntent, prefetchStock } from '../../lib/prefetch';
+import { useRef, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Search, Loader2 } from 'lucide-react';
 import { stocksApi, indexApi } from '../../lib/api';
@@ -11,21 +12,36 @@ export const StockSearch = () => {
   const [indexData, setIndexData] = useState<IndexSearchResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const requestIdRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   const doSearch = (q: string) => {
-    if (q.length < 1) { setData(null); setIndexData(null); setError(''); return; }
+    const requestId = ++requestIdRef.current;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    if (q.length < 1) {
+      setData(null);
+      setIndexData(null);
+      setError('');
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoading(true);
     setError('');
     Promise.all([
-      stocksApi.search(q, 0, 15).then(r => r.data).catch(() => null),
-      indexApi.search(q).then(r => r.data).catch(() => null),
+      stocksApi.search(q, 0, 15, controller.signal).then(r => r.data).catch(() => null),
+      indexApi.search(q, controller.signal).then(r => r.data).catch(() => null),
     ])
       .then(([stocks, indices]) => {
+        if (requestId !== requestIdRef.current || controller.signal.aborted) return;
         setData(stocks);
         setIndexData(indices);
         setLoading(false);
       })
       .catch(() => {
+        if (requestId !== requestIdRef.current || controller.signal.aborted) return;
         setData(null);
         setIndexData(null);
         setError('Search failed. Is the backend running?');
@@ -37,6 +53,11 @@ export const StockSearch = () => {
     const t = setTimeout(() => doSearch(query), 300);
     return () => clearTimeout(t);
   }, [query]);
+
+  useEffect(() => () => {
+    requestIdRef.current += 1;
+    abortRef.current?.abort();
+  }, []);
 
   const stockCount = data?.content?.length ?? 0;
   const indexCount = indexData?.indexSearchDTOList?.length ?? 0;
@@ -95,9 +116,10 @@ export const StockSearch = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.content.map((s) => (
+                  {(data?.content ?? []).map((s) => (
                     <tr key={s.stockSymbol} className="hover:bg-neutral transition-colors cursor-pointer border-t border-border-light"
-                        onClick={() => navigate(`/stocks/${s.stockSymbol}`, { state: s })}>
+                        onClick={() => navigate(`/stocks/${s.stockSymbol}`, { state: s })}
+                        {...prefetchOnIntent(() => prefetchStock(s.stockSymbol, s))}>
                       <td className="py-3">
                         <div className="font-medium text-primary">{s.stockSymbol}</div>
                         <div className="text-[10px] text-muted mt-0.5">{s.isin || ''}</div>
@@ -135,7 +157,8 @@ export const StockSearch = () => {
                 <tbody>
                   {indexData!.indexSearchDTOList.map((idx) => (
                     <tr key={idx.instrumentKey} className="hover:bg-neutral transition-colors cursor-pointer border-t border-border-light"
-                        onClick={() => navigate(`/index/${encodeURIComponent(idx.instrumentKey)}`, { state: idx })}>
+                        onClick={() => navigate(`/index/${encodeURIComponent(idx.instrumentKey)}`, { state: idx })}
+                        {...prefetchOnIntent(() => prefetchIndex(idx.instrumentKey))}>
                       <td className="py-3 font-medium text-primary">{idx.indexName}</td>
                       <td className="py-3 text-muted">{idx.indexSymbol}</td>
                       <td className="py-3">

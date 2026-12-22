@@ -3,6 +3,7 @@ import { watchlistApi, stocksApi, tickerApi } from '../lib/api';
 import { marketSocket } from '../lib/marketSocket';
 import { getPrevClose } from '../lib/prevClose';
 import { usePrevCloseFix } from './usePrevCloseFix';
+import { useCoalescedTicks } from './useCoalescedTicks';
 import { WatchlistSummary, WatchlistDetail } from '../types';
 import { useToast } from '../context/ToastContext';
 
@@ -102,6 +103,27 @@ export const useWatchlist = () => {
   }, [addToast]);
 
   // ── WebSocket live price updates for the active watchlist ──
+  const keyToSymbol = new Map<string, string>();
+  activeList?.watchlistStocks.forEach(s => {
+    if (s.instrumentKey) keyToSymbol.set(s.instrumentKey, s.stockSymbol);
+  });
+
+  const pushTick = useCoalescedTicks((batch) => {
+    setLivePrices(prev => {
+      let next: Record<string, LivePrice> | null = null;
+      batch.forEach((msg, key) => {
+        const symbol = keyToSymbol.get(key);
+        const ltp = msg.ltp;
+        if (!symbol || ltp == null) return;
+        const cpVal = msg.cp ?? ltp;
+        const pChange = cpVal > 0 ? ((ltp - cpVal) / cpVal) * 100 : 0;
+        if (!next) next = { ...prev };
+        next[symbol] = { symbol, ltp, cp: msg.cp ?? null, pChange };
+      });
+      return next ?? prev;
+    });
+  });
+
   useEffect(() => {
     if (!activeList) return;
 
@@ -112,32 +134,13 @@ export const useWatchlist = () => {
     if (keys.length === 0) return;
 
     const wsUnsub = marketSocket.subscribe(keys, 'ltpc');
-
-    const tickUnsub = marketSocket.addTickListener(msg => {
-      const instrKey = msg.instrumentKey;
-      if (!instrKey) return;
-      const ltp = msg.ltp;
-      const cp = msg.cp;
-      if (ltp == null) return;
-      const cpVal = cp ?? ltp;
-      const pChange = cpVal > 0 ? ((ltp - cpVal) / cpVal) * 100 : 0;
-
-      // Find which stock symbol maps to this instrumentKey
-      activeList.watchlistStocks.forEach(s => {
-        if (s.instrumentKey === instrKey) {
-          setLivePrices(prev => ({
-            ...prev,
-            [s.stockSymbol]: { symbol: s.stockSymbol, ltp, cp: cp ?? null, pChange },
-          }));
-        }
-      });
-    });
+    const tickUnsub = marketSocket.addTickListener(pushTick);
 
     return () => {
       wsUnsub();
       tickUnsub();
     };
-  }, [activeList]);
+  }, [activeList, pushTick]);
 
   // ── Previous-close repair: fills stale cp (cp == ltp on closed days)
   // from candle history once per day, then patches pChange. ──

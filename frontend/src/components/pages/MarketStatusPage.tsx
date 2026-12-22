@@ -33,10 +33,10 @@ const MarketStatusPage = () => {
     new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }))
   );
 
-  const load = () => {
+  const load = (force = false) => {
     setLoading(true);
     marketApi
-      .getStatus()
+      .getStatus(force)
       .then(r => {
         setStatus(r.data);
         setError(false);
@@ -45,7 +45,7 @@ const MarketStatusPage = () => {
       .finally(() => setLoading(false));
   };
 
-  useEffect(load, []);
+  useEffect(() => { load(); }, []);
 
   useEffect(() => {
     marketApi
@@ -55,11 +55,19 @@ const MarketStatusPage = () => {
   }, []);
 
   useEffect(() => {
-    const t = setInterval(
-      () => setNowIST(new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }))),
-      1000,
-    );
-    return () => clearInterval(t);
+    const tick = () =>
+      setNowIST(new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' })));
+    const t = setInterval(() => {
+      if (!document.hidden) tick();
+    }, 1000);
+    const onVisibility = () => {
+      if (!document.hidden) tick();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, []);
 
   const nowMin = nowIST.getHours() * 60 + nowIST.getMinutes();
@@ -128,7 +136,7 @@ const MarketStatusPage = () => {
               IST {nowIST.toLocaleTimeString('en-IN', {hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false})}
             </span>
             <button
-              onClick={load}
+              onClick={() => load(true)}
               className="flex items-center gap-1.5 text-[10px] font-mono text-muted hover:text-primary transition-colors"
             >
               <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />

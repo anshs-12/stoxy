@@ -1,9 +1,12 @@
+import { readPersisted, writePersisted } from '../../lib/persist';
+import { prefetchIndex, prefetchOnIntent } from '../../lib/prefetch';
 import { useEffect, useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { indexApi, tickerApi } from '../../lib/api';
 import { marketSocket } from '../../lib/marketSocket';
 import { getPrevClose } from '../../lib/prevClose';
 import { usePrevCloseFix } from '../../hooks/usePrevCloseFix';
+import { useCoalescedTicks } from '../../hooks/useCoalescedTicks';
 import { fmt, getChangeColor, isMarketOpen } from '../../lib/utils';
 import type { IndexSearchResult } from '../../types';
 
@@ -17,6 +20,7 @@ interface TickerItem {
 }
 
 // Queries used to seed the ticker bar
+const TICKER_DISCOVERY_KEY = 'ticker-discovery';
 const TICKER_QUERIES = ['NIFTY 50', 'NIFTY BANK', 'SENSEX'];
 
 export const MarketTicker = () => {
@@ -30,10 +34,36 @@ export const MarketTicker = () => {
   const itemsRef = useRef<TickerItem[]>([]);
   itemsRef.current = items;
 
+  const pushTick = useCoalescedTicks((batch) => {
+    setItems(prev => {
+      let changed = false;
+      const next = prev.map(item => {
+        const msg = batch.get(item.key);
+        if (!msg || msg.ltp == null) return item;
+        const ltp = msg.ltp;
+        changed = true;
+        return {
+          ...item,
+          ltp,
+          price: fmt(ltp),
+          cp: msg.cp ?? item.cp,
+          pChange:
+            msg.cp != null && msg.cp > 0
+              ? ((ltp - msg.cp) / msg.cp) * 100
+              : item.pChange,
+        };
+      });
+      return changed ? next : prev;
+    });
+  });
+
   useEffect(() => {
     let cancelled = false;
 
     const discover = async (): Promise<IndexSearchResult[]> => {
+      // The ticker's index list is stable: reuse the last one for a day.
+      const saved = readPersisted<IndexSearchResult[]>(TICKER_DISCOVERY_KEY);
+      if (saved && saved.length > 0) return saved;
       const seen = new Set<string>();
       const found: IndexSearchResult[] = [];
       const results = await Promise.allSettled(
@@ -49,6 +79,7 @@ export const MarketTicker = () => {
           }
         }
       }
+      if (found.length > 0) writePersisted(TICKER_DISCOVERY_KEY, found);
       return found;
     };
 
@@ -105,31 +136,7 @@ export const MarketTicker = () => {
 
           // Subscribe returns unsubscribe — stored in cleanup below
           const wsUnsub = marketSocket.subscribe(keys, 'ltpc');
-
-          const tickUnsub = marketSocket.addTickListener(msg => {
-            const key = msg.instrumentKey;
-            if (!key) return;
-
-            const ltp = msg.ltp;
-            if (ltp == null) return;
-
-            setItems(prev =>
-              prev.map(item =>
-                item.key === key
-                  ? {
-                      ...item,
-                      ltp,
-                      price: fmt(ltp),
-                      cp: msg.cp ?? item.cp,
-                      pChange:
-                        msg.cp != null && msg.cp > 0
-                          ? ((ltp - msg.cp) / msg.cp) * 100
-                          : item.pChange,
-                    }
-                  : item
-              )
-            );
-          });
+          const tickUnsub = marketSocket.addTickListener(pushTick);
 
           // Return combined cleanup
           return () => {
@@ -149,7 +156,7 @@ export const MarketTicker = () => {
       cancelled = true;
       cleanup?.();
     };
-  }, []);
+  }, [pushTick]);
 
   // ── Previous-close repair: fills stale cp (cp == ltp on closed days)
   // from candle history once per day, then patches pChange. ──
@@ -191,6 +198,7 @@ export const MarketTicker = () => {
               key={`${item.key}-${i}`}
               type="button"
               onClick={() => navigate(`/index/${encodeURIComponent(item.key)}`)}
+              {...prefetchOnIntent(() => prefetchIndex(item.key))}
               className="flex items-center gap-2 text-[11.5px] font-mono flex-shrink-0 px-5 py-1.5 hover:bg-border-light transition-colors rounded-sm group"
               title={`View ${item.symbol} details`}
             >
