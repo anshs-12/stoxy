@@ -39,7 +39,7 @@ function InsightBody({
     borderLeft: `2px solid ${palette.accent}`,
     background: palette.bgGradient,
     padding: "20px 24px",
-    marginTop: "32px",
+    marginTop: "20px",
     marginBottom: "40px",
     display: "flex",
     gap: "16px",

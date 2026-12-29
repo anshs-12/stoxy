@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, lazy, Suspense } from "react";
+import { useState, useCallback, useRef, lazy, Suspense, type RefObject } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider } from "./context/AuthContext";
 import { ToastProvider } from "./context/ToastContext";
@@ -136,6 +136,15 @@ function RouteTracker() {
     return null;
 }
 
+// New page starts at the top, not wherever the last page was scrolled to.
+function ScrollReset({ pane }: { pane: RefObject<HTMLDivElement | null> }) {
+    const { pathname } = useLocation();
+    useEffect(() => {
+        if (pane.current) pane.current.scrollTop = 0;
+    }, [pathname, pane]);
+    return null;
+}
+
 function App() {
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const closeSidebar = useCallback(() => setSidebarOpen(false), []);
@@ -168,6 +177,7 @@ function App() {
                     <ToastProvider>
                         <BrowserRouter>
                                 <RouteTracker />
+                                <ScrollReset pane={paneRef} />
                                 <ReturnAfterLogin />
                                 <AnalyticsGate />
                                 <PageBackground>

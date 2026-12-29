@@ -1,15 +1,18 @@
 import { prefetchIndex, prefetchOnIntent, prefetchStock } from '../../lib/prefetch';
 import { memo, useEffect, useState, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { RefreshCw, ArrowUpRight, ArrowRight } from 'lucide-react';
+import { RefreshCw, ArrowUpRight, ArrowRight, Eye, EyeOff } from 'lucide-react';
 import { useDashboard } from '../../hooks/useDashboard';
 import type { DashboardIndex } from '../../hooks/useDashboard';
 import { useTopStocks, type TopStock } from '../../hooks/useTopStocks';
 import { useTheme } from '../../context/ThemeContext';
+import { useAuth } from '../../context/AuthContext';
+import { usePortfolio } from '../../hooks/usePortfolio';
 import { fmt, getChangeColor, isMarketOpen } from '../../lib/utils';
 import { AIInsight } from '../layout/AIInsight';
 import { MarketPulse } from '../ui/MarketPulse';
 import { MiniChart } from '../ui/MiniChart';
+import { HeroArt } from '../ui/HeroArt';
 
 // Maps well-known NSE sectoral index names → short sector label
 const SECTOR_LABEL_MAP: Record<string, string> = {
@@ -63,6 +66,40 @@ const MarketStatusPill = () => {
         {open ? 'Market Open' : 'Market Closed'}
       </span>
     </div>
+  );
+};
+
+// Today's P&L across holdings, live from the portfolio feed. The eye hides the amount (remembered).
+const DayPnl = () => {
+  const { portfolio, loading } = usePortfolio();
+  const [hidden, setHidden] = useState(() => {
+    try { return localStorage.getItem('stoxy:hide-pnl') === '1'; } catch { return false; }
+  });
+  const toggle = () => setHidden(h => {
+    try { localStorage.setItem('stoxy:hide-pnl', h ? '0' : '1'); } catch { /* storage blocked */ }
+    return !h;
+  });
+
+  const hasHoldings = !!portfolio && portfolio.stocks.length > 0;
+  const pnl = portfolio?.totalDayPnL ?? 0;
+  const pct = portfolio?.totalDayPnLPercent ?? 0;
+  const up = pnl >= 0;
+  const Icon = hidden ? EyeOff : Eye;
+
+  // Still loading, or no holdings: keep the plain subtitle.
+  if (loading || !hasHoldings) return <p className="text-[12px] font-mono text-muted mt-1.5">Equities · Indices · AI Analysis</p>;
+
+  return (
+    <p className="mt-4 flex flex-wrap items-center gap-x-2 font-sans text-[14px] text-muted">
+      <span>Today&apos;s P&amp;L</span>
+      <Link to="/portfolio" className={`font-mono font-semibold tabular-nums transition-opacity hover:opacity-80 ${hidden ? 'text-primary' : getChangeColor(pnl)}`}>
+        {hidden ? '₹ ••••••' : `${up ? '+' : '−'}₹${fmt(Math.abs(pnl))} (${up ? '+' : ''}${pct.toFixed(2)}%)`}
+      </Link>
+      <button onClick={toggle} aria-label={hidden ? 'Show P&L' : 'Hide P&L'} aria-pressed={hidden}
+              className="p-1 text-muted transition-colors hover:text-primary">
+        <Icon className="h-3.5 w-3.5" />
+      </button>
+    </p>
   );
 };
 
@@ -199,6 +236,7 @@ export const Dashboard = () => {
   const { indices, loading, error, refreshDashboard } = useDashboard();
   const { stocks: topStocks } = useTopStocks(6);
   const { isDark } = useTheme();
+  const { isLoggedIn } = useAuth();
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => { setMounted(true); }, []);
@@ -295,12 +333,13 @@ export const Dashboard = () => {
   return (
     <div className="pb-12">
       {/* Hero */}
-      <div className={`transition-all duration-700 ${mounted ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}>
+      <div className={`relative isolate transition-all duration-700 ${mounted ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}>
+        <HeroArt />
         <MarketStatusPill />
-        <div className="flex items-end justify-between">
+        <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className="text-4xl font-heading font-light tracking-tight text-primary">Market Overview</h1>
-            <p className="text-[12px] font-mono text-muted mt-1.5">Equities · Indices · AI Analysis</p>
+            {isLoggedIn ? <DayPnl /> : <p className="text-[12px] font-mono text-muted mt-1.5">Equities · Indices · AI Analysis</p>}
           </div>
           <button
             onClick={handleRefresh}

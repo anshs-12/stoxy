@@ -91,23 +91,23 @@ export const Footer = () => {
     return (
         <footer className="relative cursor-default overflow-hidden border-t border-border-light bg-base font-mono">
             {/* Statement + links */}
-            <div className="relative z-10 mx-auto grid max-w-[1320px] gap-12 px-6 pt-16 pb-10 md:px-10 lg:grid-cols-[1.1fr_1fr]">
+            <div className="relative z-10 mx-auto grid max-w-[1320px] gap-8 px-6 pt-10 pb-6 md:px-10 lg:grid-cols-[1.1fr_1fr]">
                 <div>
                     <Logo className="text-lg" />
-                    <h2 className="mt-6 font-heading text-[40px] leading-[1.02] tracking-tight text-primary sm:text-[56px]">
+                    <h2 className="mt-5 font-heading text-[36px] leading-[1.02] tracking-tight text-primary sm:text-[48px]">
                         <span className="font-light">Markets move.</span><br />
                         <span className="font-semibold">Stay calm<span className="text-accent">.</span></span>
                     </h2>
                     <p className="mt-4 max-w-md text-[13px] leading-relaxed text-muted">
                         Live NSE &amp; BSE prices, watchlists, portfolio tracking and AI analysis, built for investors who want clarity over noise.
                     </p>
-                    <p className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-muted">
+                    <p className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-muted">
                         <span className="font-medium text-accent">NSE</span>
                         <span className="font-medium text-amber-500 dark:text-amber-400">BSE</span>
                         <span className="h-3 w-px bg-border-light" />
                         <span>Mon – Fri · 09:15 – 15:30 IST</span>
                     </p>
-                    <div className="mt-6 flex flex-wrap items-center gap-2.5">
+                    <div className="mt-5 flex flex-wrap items-center gap-2.5">
                         <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer"
                            className="inline-flex h-10 items-center gap-2 border border-border bg-surface px-4 text-[12.5px] text-primary transition-colors hover:border-accent hover:text-accent">
                             <Github className="h-4 w-4" /> Star on GitHub
@@ -119,7 +119,7 @@ export const Footer = () => {
                     </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-8 sm:grid-cols-3 lg:pt-2">
+                <div className="grid grid-cols-2 gap-6 sm:grid-cols-3 lg:pt-1">
                     {columns.map(col => (
                         <nav key={col.title} aria-label={col.title}>
                             <h3 className="mb-4 text-[11px] uppercase tracking-widest text-muted">{col.title}</h3>
@@ -135,7 +135,7 @@ export const Footer = () => {
                             </ul>
                         </nav>
                     ))}
-                    <div className="col-span-2 sm:col-span-3 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-border-light pt-5 text-[11.5px] text-muted">
+                    <div className="col-span-2 sm:col-span-3 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-border-light pt-4 text-[11.5px] text-muted">
                         <Link to="/health" className={`inline-flex items-center gap-2 hover:underline underline-offset-2 ${status.text}`}>
                             <span className="relative flex h-2 w-2">
                                 <span className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-60 motion-reduce:animate-none ${status.dot}`} />
@@ -152,7 +152,7 @@ export const Footer = () => {
             </div>
 
             {/* Drifting text-art landscape: three ridges sliding at different speeds, with twinkling stars. */}
-            <div aria-hidden="true" className="pointer-events-none relative h-[150px] select-none overflow-hidden [mask-image:linear-gradient(to_bottom,transparent,black_35%)]">
+            <div aria-hidden="true" className="pointer-events-none relative h-[120px] select-none overflow-hidden [mask-image:linear-gradient(to_bottom,transparent,black_35%)]">
                 {STARS.map(([top, left], i) => (
                     <span key={i} className="footer-twinkle absolute font-mono text-[11px] text-accent"
                           style={{ top: `${top}px`, left: `${left}%`, animationDelay: `${i * 0.7}s` } as CSSProperties}>
@@ -170,7 +170,7 @@ export const Footer = () => {
 
             {/* Bottom bar */}
             <div className="relative z-10 border-t border-border-light bg-base">
-                <div className="mx-auto flex max-w-[1320px] flex-wrap items-center justify-between gap-3 px-6 py-4 text-[11.5px] text-muted md:px-10">
+                <div className="mx-auto flex max-w-[1320px] flex-wrap items-center justify-between gap-3 px-6 py-3 text-[11.5px] text-muted md:px-10">
                     <span>© {year} Stoxy Finance</span>
                     <div className="flex flex-wrap items-center gap-5">
                         <Link to="/privacy" className="transition-colors hover:text-primary">Privacy</Link>

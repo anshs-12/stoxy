@@ -34,7 +34,7 @@ export function MarketPulse({
   // Theme-aware palette
   const palette = isDark
     ? {
-        panel: "#1a1917",
+        panel: "#24221f",
         border: "#23271f",
         h2: "#565c50",
         statLabel: "#8b9186",

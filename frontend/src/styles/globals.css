@@ -25,8 +25,8 @@
 
   .dark {
     /* ── Dark Mode: Deep Charcoal / Warm Almond text ── */
-    --color-bg-base: #0f0e0d;
-    --color-bg-surface: #1a1917;
+    --color-bg-base: #1b1a18;
+    --color-bg-surface: #24221f;
     --color-bg-neutral: rgba(238, 229, 218, 0.06);
 
     --color-text-primary: #ece6d4;

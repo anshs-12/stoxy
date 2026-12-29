@@ -60,10 +60,11 @@ const HeaderTime = () => {
     const date = new Date(now).toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'Asia/Kolkata' });
     const time = new Date(now).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' });
     return (
-        <div className="pointer-events-none absolute left-1/2 top-1/2 hidden -translate-x-1/2 -translate-y-1/2 xl:flex items-baseline gap-2 font-mono">
-            <span className="text-[11px] text-muted">{date}</span>
-            <span className="text-[13px] font-medium tabular-nums text-primary">{time}</span>
-            <span className="text-[10px] text-muted">IST</span>
+        <div className="pointer-events-none absolute left-1/2 top-1/2 hidden -translate-x-1/2 -translate-y-1/2 xl:flex items-center gap-2.5 rounded-full border border-border-light bg-neutral px-3.5 py-1 font-mono">
+            <span className="text-[12px] text-muted-heavy">{date}</span>
+            <span className="h-3 w-px bg-border-light" aria-hidden />
+            <span className="text-[13px] font-semibold tabular-nums text-primary">{time}</span>
+            <span className="text-[11px] font-medium text-muted-heavy">IST</span>
         </div>
     );
 };

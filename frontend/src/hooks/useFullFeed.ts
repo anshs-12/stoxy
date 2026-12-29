@@ -15,7 +15,8 @@ export function useFullFeed(instrumentKey: string | null): FullFeedData | null {
   const pushTick = useCoalescedTicks((batch) => {
     if (!instrumentKey) return;
     const msg = batch.get(instrumentKey);
-    if (msg) setFeed(msg as unknown as FullFeedData);
+    // Merge: an LTPC-only tick for the same key must not wipe depth/OHLC fields.
+    if (msg) setFeed((prev) => ({ ...prev, ...msg }) as unknown as FullFeedData);
   });
 
   useEffect(() => {
@@ -31,7 +32,9 @@ export function useFullFeed(instrumentKey: string | null): FullFeedData | null {
     tickerApi
       .getFullFeed([instrumentKey])
       .then((r) => {
-        if (!cancelled) setFeed(r.data?.[instrumentKey] ?? null);
+        // Live ticks that already arrived win over the (possibly older) snapshot.
+        const snap = r.data?.[instrumentKey];
+        if (!cancelled && snap) setFeed((prev) => ({ ...snap, ...prev }));
       })
       .catch(() => {
         // non-fatal — keep waiting for ticks

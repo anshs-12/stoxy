@@ -429,7 +429,7 @@ export const StockDetails = () => {
               </span>
             </div>
             <Suspense fallback={<div className="h-[490px] skeleton animate-shimmer" />}>
-              <StockChart instrumentKey={stock.instrumentKey} livePrice={ltp} marketOpen={marketOpen} />
+              <StockChart instrumentKey={stock.instrumentKey} livePrice={ltp} marketOpen={marketOpen} title={stock.stockName} />
             </Suspense>
           </div>
         </div>

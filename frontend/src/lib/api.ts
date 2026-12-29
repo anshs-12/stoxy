@@ -53,6 +53,7 @@ export type AnalysisError =
     | { kind: 'rate_limit'; retryAfterSeconds: number | null; raw: string }
     | { kind: 'unauthorized'; raw: string }
     | { kind: 'upstream'; raw: string }
+    | { kind: 'network'; raw: string }
     | { kind: 'generic'; raw: string };
 
 export function classifyAnalysisError(err: unknown): AnalysisError {
@@ -75,6 +76,10 @@ export function classifyAnalysisError(err: unknown): AnalysisError {
         code === 'INTERNAL_SERVER_ERROR' || code === 'UPSTOX_FEED_ERROR'
     ) {
         return { kind: 'upstream', raw };
+    }
+    // No response at all: offline, server down, CORS, or the 2-minute timeout.
+    if (!status && (e?.code === 'ERR_NETWORK' || e?.code === 'ECONNABORTED')) {
+        return { kind: 'network', raw };
     }
     return { kind: 'generic', raw };
 }

@@ -143,6 +143,12 @@ describe('error helpers', () => {
     expect(parseApiError(null)).toBe('An unknown error occurred');
   });
 
+  it('classifyAnalysisError treats no-response failures as network errors', () => {
+    expect(classifyAnalysisError({ code: 'ERR_NETWORK', message: 'Failed to fetch' }).kind).toBe('network');
+    expect(classifyAnalysisError({ code: 'ECONNABORTED', message: 'timeout' }).kind).toBe('network');
+    expect(classifyAnalysisError({ message: 'weird' }).kind).toBe('generic');
+  });
+
   it('classifyAnalysisError maps status / error code to a kind', () => {
     expect(
       classifyAnalysisError({ response: { status: 429, headers: { 'retry-after': '12' }, data: {} } })

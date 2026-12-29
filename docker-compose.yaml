@@ -76,6 +76,7 @@ services:
     environment:
       database_url: jdbc:postgresql://postgres:5432/stoxy # overriding!
       redis_host: redis
+      SPRING_PROFILES_ACTIVE: prod # shown as Environment on the /health page
       # this means connect to the url by the postgres service
 
     networks:

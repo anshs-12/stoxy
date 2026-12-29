@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Maximize2, Minimize2 } from 'lucide-react';
 import {
     createChart,
     ColorType,
@@ -14,6 +15,7 @@ import {
 import { useTheme } from '../../context/ThemeContext';
 import { chartsApi, type CandleData } from '../../lib/api';
 import { Skeleton } from './skeleton';
+import { Logo } from './Logo';
 
 type Range = '1D' | '1W' | '1M' | '3M' | '6M' | '1Y' | '5Y' | '10Y';
 type ChartType = 'area' | 'candle';
@@ -126,12 +128,14 @@ function getThemeOptions(isDark: boolean) {
             fontSize: 13,
         },
         grid: {
-            vertLines: { color: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.04)' },
+            vertLines: { visible: false },
             horzLines: { color: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.04)' },
         },
         rightPriceScale: {
             borderColor: isDark ? '#27272a' : '#e4e4e7',
             minimumWidth: 80,
+            // Leave the bottom third for the volume bars.
+            scaleMargins: { top: 0.08, bottom: 0.22 },
         },
         timeScale: {
             borderColor: isDark ? '#27272a' : '#e4e4e7',
@@ -144,8 +148,9 @@ export function getColors(isDark: boolean) {
         pos: isDark ? '#5ab870' : '#2e7d32',
         neg: isDark ? '#e06060' : '#c62828',
         areaTop: isDark ? 'rgba(90,184,112,0.18)' : 'rgba(46,125,50,0.12)',
-        volPos: isDark ? 'rgba(90,184,112,0.50)' : 'rgba(46,125,50,0.40)',
-        volNeg: isDark ? 'rgba(224,96,96,0.50)' : 'rgba(198,40,40,0.40)',
+        // Soft, solid-looking tints (like Groww) — readable without fighting the candles.
+        volPos: isDark ? 'rgba(90,184,112,0.26)' : 'rgba(46,160,90,0.22)',
+        volNeg: isDark ? 'rgba(224,96,96,0.26)' : 'rgba(230,90,70,0.22)',
     };
 }
 
@@ -218,9 +223,13 @@ interface StockChartProps {
     instrumentKey: string;
     livePrice?: number | null;
     marketOpen?: boolean;
+    /** Shown next to the logo in fullscreen. */
+    title?: string;
 }
 
-export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: StockChartProps) => {
+const CHART_HEIGHT = 400;
+
+export const StockChart = ({ instrumentKey, livePrice, marketOpen = false, title }: StockChartProps) => {
     const { isDark } = useTheme();
     const isDarkRef    = useRef(isDark);
     const containerRef = useRef<HTMLDivElement>(null);
@@ -237,6 +246,15 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
     const [hasMore, setHasMore]                   = useState(true);
     const [error, setError]                       = useState('');
     const [hovered, setHovered]                   = useState<HoveredData | null>(null);
+    const [lastBar, setLastBar]                   = useState<HoveredData | null>(null);
+    const [showVolume, setShowVolume]             = useState(true);
+    const [fullscreen, setFullscreen]             = useState(false);
+    const wrapRef = useRef<HTMLDivElement>(null);
+    // Drag-to-measure: indices into dataRef for the drag start and current end.
+    const [measure, setMeasure] = useState<{ a: number; b: number } | null>(null);
+    const dragStartRef = useRef<number | null>(null);
+    const fullscreenRef = useRef(false);
+    fullscreenRef.current = fullscreen;
 
     const dataRef            = useRef<ChartPoint[]>([]);
     const metaRef            = useRef({ unit: selectedInterval.unit, interval: selectedInterval.interval });
@@ -252,6 +270,8 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
     const lastLoadAtRef      = useRef(0);
     const loadOlderRef       = useRef<() => void>(() => {});
 
+    const showVolumeRef = useRef(showVolume);
+    showVolumeRef.current = showVolume;
     isDarkRef.current = isDark;
     metaRef.current = { unit: selectedInterval.unit, interval: selectedInterval.interval };
     chartTypeRef.current = chartType;
@@ -276,8 +296,9 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
                 secondsVisible: false,
             },
             width:  container.clientWidth,
-            height: 400,
-            handleScroll: true,
+            height: CHART_HEIGHT,
+            // Mouse drag measures (see below); wheel / trackpad / touch still pan and zoom.
+            handleScroll: { mouseWheel: true, pressedMouseMove: false, horzTouchDrag: true, vertTouchDrag: false },
             handleScale:  true,
         });
         chartRef.current = chart;
@@ -317,7 +338,8 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
 
         const observer = new ResizeObserver(() => {
             const width = container.clientWidth;
-            if (width > 0) chart.applyOptions({ width });
+            const height = container.clientHeight;
+            if (width > 0) chart.applyOptions(fullscreenRef.current && height > 0 ? { width, height } : { width });
         });
         observer.observe(container);
 
@@ -431,6 +453,36 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
         requestAnimationFrame(() => { suppressScrollRef.current = false; });
     }, [chartType]);
 
+    useEffect(() => {
+        volSeriesRef.current?.applyOptions({ visible: showVolume });
+    }, [showVolume]);
+
+    // Fullscreen: native API when available, fixed overlay either way; Esc exits.
+    useEffect(() => {
+        const el = wrapRef.current;
+        if (fullscreen) {
+            document.body.style.overflow = 'hidden';
+            if (el && !document.fullscreenElement) el.requestFullscreen?.().catch(() => {});
+        } else {
+            document.body.style.overflow = '';
+            if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+            // Back to the inline size.
+            chartRef.current?.applyOptions({ height: CHART_HEIGHT });
+        }
+        // Re-fit once the container has its new size so the data spans the full width.
+        const fit = setTimeout(() => chartRef.current?.timeScale().fitContent(), 150);
+        const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setFullscreen(false); };
+        const onFs = () => { if (!document.fullscreenElement) setFullscreen(false); };
+        window.addEventListener('keydown', onKey);
+        document.addEventListener('fullscreenchange', onFs);
+        return () => {
+            window.removeEventListener('keydown', onKey);
+            document.removeEventListener('fullscreenchange', onFs);
+            document.body.style.overflow = '';
+            clearTimeout(fit);
+        };
+    }, [fullscreen]);
+
     // Pulse the live dot only while the market is open.
     useEffect(() => {
         if (seriesTypeRef.current !== 'area') return;
@@ -538,6 +590,7 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
             color: close >= open ? c.volPos : c.volNeg,
         });
 
+        setLastBar({ open: point.open, high: point.high, low: point.low, close: point.close, volume: point.volume });
         if (append && wasAtRight) chart.timeScale().scrollToRealTime();
     }, [livePrice, marketOpen]);
 
@@ -589,9 +642,15 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
             volSeriesRef.current = chart.addSeries(HistogramSeries, {
                 priceFormat: { type: 'volume' },
                 priceScaleId: 'vol',
+                lastValueVisible: false,
+                priceLineVisible: false,
+                visible: showVolumeRef.current,
             });
-            chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.78, bottom: 0 } });
+            chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
         }
+
+        const tail = points[points.length - 1];
+        if (tail) setLastBar({ open: tail.open, high: tail.high, low: tail.low, close: tail.close, volume: tail.volume });
 
         const series = seriesRef.current!;
         if (type === 'area') {
@@ -687,8 +746,86 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
         setSelectedInterval(DEFAULT_INTERVAL[r]);
     };
 
+    const indexAt = (clientX: number): number | null => {
+        const chart = chartRef.current, el = containerRef.current, n = dataRef.current.length;
+        if (!chart || !el || !n) return null;
+        const logical = chart.timeScale().coordinateToLogical(clientX - el.getBoundingClientRect().left);
+        if (logical == null) return null;
+        return Math.max(0, Math.min(n - 1, Math.round(Number(logical))));
+    };
+    const onMeasureDown = (e: React.PointerEvent) => {
+        if (e.pointerType !== 'mouse' || e.button !== 0) return;
+        const i = indexAt(e.clientX);
+        if (i == null) return;
+        dragStartRef.current = i;
+        setMeasure({ a: i, b: i });
+    };
+    const onMeasureMove = (e: React.PointerEvent) => {
+        if (dragStartRef.current == null) return;
+        const i = indexAt(e.clientX);
+        if (i != null) setMeasure({ a: dragStartRef.current, b: i });
+    };
+    const endMeasure = () => { dragStartRef.current = null; setMeasure(null); };
+
+    const fmtWhen = (iso: string) => {
+        const d = new Date(iso);
+        return isIntradayUnit(metaRef.current.unit)
+            ? d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' })
+            : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+    };
+
+    const measureOverlay = (() => {
+        if (!measure || measure.a === measure.b) return null;
+        const chart = chartRef.current, series = seriesRef.current, data = dataRef.current;
+        if (!chart || !series) return null;
+        const [i1, i2] = measure.a < measure.b ? [measure.a, measure.b] : [measure.b, measure.a];
+        const p1 = data[i1], p2 = data[i2];
+        const x1 = chart.timeScale().logicalToCoordinate(i1 as any);
+        const x2 = chart.timeScale().logicalToCoordinate(i2 as any);
+        if (!p1 || !p2 || x1 == null || x2 == null) return null;
+        const y1 = series.priceToCoordinate(p1.close), y2 = series.priceToCoordinate(p2.close);
+        const diff = p2.close - p1.close;
+        const pct = p1.close ? (diff / p1.close) * 100 : 0;
+        const pos = diff >= 0;
+        const sign = pos ? '+' : '-';
+        return (
+            <div className="pointer-events-none absolute inset-x-0 top-0 z-20" style={{ bottom: chart.timeScale().height() }}>
+                <div className={`absolute inset-y-0 border-x border-dashed border-muted ${pos ? 'bg-[color-mix(in_srgb,var(--color-positive)_10%,transparent)]' : 'bg-[color-mix(in_srgb,var(--color-negative)_10%,transparent)]'}`}
+                     style={{ left: x1, width: x2 - x1 }} />
+                {[[x1, y1], [x2, y2]].map(([x, y], k) => y != null && (
+                    <span key={k} className={`absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-[var(--color-bg-surface)] ${pos ? 'bg-positive' : 'bg-negative'}`}
+                          style={{ left: x as number, top: y as number }} />
+                ))}
+                <div className="absolute top-2 whitespace-nowrap rounded-md border border-border-light bg-surface px-3 py-2 shadow-sm"
+                     style={{ left: Math.max(0, Math.min(x1, (containerRef.current?.clientWidth ?? 0) - 210)) }}>
+                    <p className={`font-mono text-[13px] font-semibold tabular-nums ${pos ? 'text-positive' : 'text-negative'}`}>
+                        {sign}{fmt(Math.abs(diff))} ({sign}{Math.abs(pct).toFixed(2)}%)
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-muted">{fmtWhen(p1.date)} – {fmtWhen(p2.date)}</p>
+                </div>
+            </div>
+        );
+    })();
+
+    const bar = hovered ?? lastBar;
+    const up = bar ? bar.close >= bar.open : true;
+
     return (
-        <div className="space-y-2">
+        <div ref={wrapRef}
+             className={fullscreen ? 'fixed inset-0 z-[100] flex flex-col gap-2 bg-base p-4 md:p-6' : 'space-y-2'}>
+
+            {fullscreen && (
+                <div className="flex items-center justify-between gap-4 border-b border-border-light pb-3">
+                    <div className="flex min-w-0 items-baseline gap-3">
+                        <Logo className="text-[20px]" />
+                        {title && <span className="truncate text-[14px] font-medium text-muted">{title}</span>}
+                    </div>
+                    <button onClick={() => setFullscreen(false)} aria-label="Exit fullscreen"
+                            className="flex items-center gap-1.5 rounded-md border border-border-light px-2.5 py-1.5 text-[12px] text-muted transition-colors hover:border-accent hover:text-primary">
+                        <Minimize2 className="h-3.5 w-3.5" /> Exit <kbd className="font-mono text-[10px] opacity-70">Esc</kbd>
+                    </button>
+                </div>
+            )}
 
             {/* Top row — sub-interval buttons + live / scroll-back status */}
             <div className="flex items-center justify-between gap-2">
@@ -714,8 +851,8 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
                         </span>
                     )}
                     {!loadingOlder && !loading && !error && hasMore && (
-                        <span className="text-[9px] font-mono text-muted uppercase tracking-widest">
-                            Scroll back for history
+                        <span className="hidden text-[9px] font-mono text-muted uppercase tracking-widest sm:inline">
+                            Drag to measure · scroll for history
                         </span>
                     )}
                     {marketOpen && (
@@ -724,34 +861,46 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
                             Live
                         </span>
                     )}
+                    {!fullscreen && (
+                        <button onClick={() => setFullscreen(true)} aria-label="Fullscreen chart" title="Fullscreen"
+                                className="rounded-md p-1.5 text-muted transition-colors hover:bg-neutral hover:text-primary">
+                            <Maximize2 className="h-3.5 w-3.5" />
+                        </button>
+                    )}
                 </div>
             </div>
 
-            {/* OHLCV hover bar */}
-            <div className="h-5 flex items-center gap-3 text-[11px] font-mono">
-                {hovered ? (
-                    <>
-                        <span className="text-muted">O <span className="text-primary">{fmt(hovered.open)}</span></span>
-                        <span className="text-positive">H <span className="text-primary">{fmt(hovered.high)}</span></span>
-                        <span className="text-negative">L <span className="text-primary">{fmt(hovered.low)}</span></span>
-                        <span className={hovered.close >= hovered.open ? 'text-positive' : 'text-negative'}>
-              C {fmt(hovered.close)}
-            </span>
-                        {fmtVol(hovered.volume) && (
-                            <span className="text-muted">V <span className="text-primary">{fmtVol(hovered.volume)}</span></span>
-                        )}
-                    </>
+            {/* OHLC + volume legend — last candle by default, hovered candle on hover */}
+            <div className="flex min-h-5 flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono tabular-nums">
+                {bar ? (
+                    <span className="flex flex-wrap items-center gap-x-3">
+                        {(['O', 'H', 'L', 'C'] as const).map(k => (
+                            <span key={k} className="text-muted">
+                                {k} <span className={up ? 'text-positive' : 'text-negative'}>
+                                    {fmt(k === 'O' ? bar.open : k === 'H' ? bar.high : k === 'L' ? bar.low : bar.close)}
+                                </span>
+                            </span>
+                        ))}
+                    </span>
                 ) : (
-                    <span className="text-muted text-[10px]">Hover to see OHLCV</span>
+                    <span className="text-muted text-[10px]">&nbsp;</span>
                 )}
+                <label className="flex cursor-pointer select-none items-center gap-1.5 text-muted">
+                    <input type="checkbox" checked={showVolume} onChange={e => setShowVolume(e.target.checked)}
+                           className="h-3 w-3 cursor-pointer accent-[color:var(--color-accent)]" />
+                    Volume
+                    {showVolume && fmtVol(bar?.volume) && (
+                        <span className={up ? 'text-positive' : 'text-negative'}>{fmtVol(bar?.volume)}</span>
+                    )}
+                </label>
             </div>
 
             {/* Chart area */}
-            <div className="relative">
+            <div className={`relative ${fullscreen ? 'min-h-0 flex-1' : ''}`}>
                 {loading && (
                     <div className="absolute inset-0 z-10 flex flex-col gap-2 pointer-events-none">
-                        <Skeleton className="rounded-lg" style={{ height: 320 }} />
-                        <Skeleton className="rounded-lg" style={{ height: 64 }} />
+                        <Skeleton className="rounded-lg" style={{ height: fullscreen ? '78%' : 320 }} />
+                        <Skeleton className="rounded-lg" style={{ height: fullscreen ? '18%' : 64 }} />
                     </div>
                 )}
                 {error && !loading && (
@@ -759,7 +908,10 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
                         {error}
                     </div>
                 )}
-                <div ref={containerRef} className="w-full" />
+                <div ref={containerRef} className={fullscreen ? 'absolute inset-0' : 'w-full'}
+                     onPointerDown={onMeasureDown} onPointerMove={onMeasureMove}
+                     onPointerUp={endMeasure} onPointerLeave={endMeasure} />
+                {measureOverlay}
             </div>
 
             {/* Bottom row — range selector + chart type */}

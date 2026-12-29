@@ -316,7 +316,7 @@ export const NSEIndexDetail = () => {
               </span>
             </div>
             <Suspense fallback={<div className="h-[490px] skeleton animate-shimmer" />}>
-              <StockChart instrumentKey={index.instrumentKey} livePrice={ltp} marketOpen={marketOpen} />
+              <StockChart instrumentKey={index.instrumentKey} livePrice={ltp} marketOpen={marketOpen} title={index.indexName} />
             </Suspense>
           </div>
         </div>

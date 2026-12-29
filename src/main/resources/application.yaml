@@ -1,5 +1,8 @@
 #file: noinspection SpellCheckingInspection
 spring:
+  # build + git info for /health (git.properties is written by git-commit-id-maven-plugin)
+  config:
+    import: optional:classpath:git.properties
   # application name
   main:
     allow-circular-references: true
@@ -155,3 +158,7 @@ management:
 #      Hibernate is database-agnostic, but it must translate Java types to DB types.
 #      Dialect ensures generated SQL is valid for your chosen database.
 #      Without it, Hibernate might produce SQL that PostgreSQL cannot understand.
+
+# Stamped from pom.xml at build time (Maven resource filtering) for /health.
+project:
+  version: "@project.version@"
