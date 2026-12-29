@@ -1,4 +1,4 @@
-import { useState, lazy, Suspense } from "react";
+import { useState, useCallback, lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider } from "./context/AuthContext";
 import { ToastProvider } from "./context/ToastContext";
@@ -134,6 +134,19 @@ function RouteTracker() {
 
 function App() {
     const [sidebarOpen, setSidebarOpen] = useState(false);
+    const closeSidebar = useCallback(() => setSidebarOpen(false), []);
+    // Desktop rail: remembered choice, otherwise collapsed on mid-size screens.
+    const [collapsed, setCollapsed] = useState(() => {
+        let saved: string | null = null;
+        try { saved = localStorage.getItem("stoxy:sidebar-collapsed"); } catch { /* storage blocked */ }
+        return saved !== null ? saved === "1" : window.innerWidth < 1280;
+    });
+    const toggleCollapsed = useCallback(() => {
+        setCollapsed((c) => {
+            try { localStorage.setItem("stoxy:sidebar-collapsed", c ? "0" : "1"); } catch { /* storage blocked */ }
+            return !c;
+        });
+    }, []);
 
     return (
         <ThemeProvider>
@@ -151,9 +164,9 @@ function App() {
                                     <div className="flex flex-1 overflow-hidden relative">
                                         <Sidebar
                                             isOpen={sidebarOpen}
-                                            onClose={() =>
-                                                setSidebarOpen(false)
-                                            }
+                                            onClose={closeSidebar}
+                                            collapsed={collapsed}
+                                            onToggleCollapsed={toggleCollapsed}
                                         />
                                         <main className="flex-1 overflow-y-auto">
                                             <div className="max-w-[1320px] mx-auto px-4 md:px-8 py-6 md:py-8">
