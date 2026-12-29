@@ -120,7 +120,7 @@ export const Login = () => {
 
                     <div className="mt-10 flex flex-col items-start gap-3 border-t border-border-light pt-6">
                         <Link to="/" className="inline-flex items-center gap-2 text-[12px] text-muted transition-colors hover:text-primary">
-                            <MoveLeft className="h-5 w-6" /> Keep browsing without an account
+                            <MoveLeft className="h-4 w-5" /> Keep browsing without an account
                         </Link>
                         <p className="text-[11px] text-muted">
                             By continuing you agree to the{' '}
