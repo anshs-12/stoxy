@@ -9,6 +9,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -83,6 +84,13 @@ public class WebSecurityConfig {
 
         http.oauth2Login(oauth2 -> oauth2
                 .successHandler(oAuth2SuccessHandler)
+                // Without this a failed/cancelled login falls back to loginPage and bounces
+                // the user straight back to Google; send them to the frontend sign-in page instead.
+                .failureHandler((request, response, exception) -> {
+                    String code = exception instanceof OAuth2AuthenticationException oauthEx
+                            && "access_denied".equals(oauthEx.getError().getErrorCode()) ? "access_denied" : "oauth";
+                    response.sendRedirect(frontendUrl + "/login?error=" + code);
+                })
                 .loginPage("/oauth2/authorization/google")
         );
 
