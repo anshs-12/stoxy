@@ -2,21 +2,14 @@ import { useState } from 'react';
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { GOOGLE_AUTH_URL, rememberReturnPath } from '../layout/ReturnAfterLogin';
 import { useAuth } from '../../context/AuthContext';
-import { Activity, AlertCircle, ArrowRight, BookOpen, Briefcase, Eye, HeartPulse, Loader2, Mail, MoveLeft, ShieldCheck, Sparkles } from 'lucide-react';
+import { Activity, AlertCircle, ArrowLeft, Briefcase, Eye, Loader2, ShieldCheck, Sparkles } from 'lucide-react';
 import { Logo } from '../ui/Logo';
+import { isMarketOpen } from '../../lib/utils';
 
 const ERRORS: Record<string, string> = {
     oauth: 'Google sign-in didn\u2019t complete. Please try again.',
     access_denied: 'You cancelled the Google sign-in.',
 };
-
-// Full class strings so Tailwind keeps them.
-const quickLinks = [
-    { to: '/status', label: 'Market status', icon: Activity, cls: 'border-[color-mix(in_srgb,var(--color-accent)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-accent)_5%,transparent)] text-accent hover:bg-[color-mix(in_srgb,var(--color-accent)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--color-accent)_60%,transparent)]' },
-    { to: '/health', label: 'System health', icon: HeartPulse, cls: 'border-[color-mix(in_srgb,var(--color-positive)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-positive)_5%,transparent)] text-positive hover:bg-[color-mix(in_srgb,var(--color-positive)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--color-positive)_60%,transparent)]' },
-    { to: '/learn', label: 'Learn', icon: BookOpen, cls: 'border-[color-mix(in_srgb,var(--color-play)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-play)_5%,transparent)] text-play hover:bg-[color-mix(in_srgb,var(--color-play)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--color-play)_60%,transparent)]' },
-    { to: '/contact', label: 'Contact', icon: Mail, cls: 'border-border bg-surface text-primary hover:border-[color-mix(in_srgb,var(--color-text-primary)_40%,transparent)]' },
-];
 
 const perks = [
     { icon: Eye, title: 'Watchlists', text: 'Track the stocks you care about with live prices.' },
@@ -38,6 +31,7 @@ export const Login = () => {
     const location = useLocation();
     const [params] = useSearchParams();
     const [redirecting, setRedirecting] = useState(false);
+    const marketOpen = isMarketOpen();
     const from: string = location.state?.from?.pathname || '/';
     const errorKey = params.get('error');
     const error = errorKey !== null ? (ERRORS[errorKey] ?? ERRORS.oauth) : null;
@@ -58,11 +52,10 @@ export const Login = () => {
     };
 
     return (
-        <div className="flex min-h-[calc(100vh-12rem)] items-center justify-center py-4 bg-[radial-gradient(ellipse_at_center,rgba(255,79,0,0.09),transparent_65%)]">
-            <div className="relative grid w-full max-w-4xl overflow-hidden border border-border bg-surface shadow-[0_30px_80px_-30px_rgba(0,0,0,0.35),0_8px_24px_-12px_rgba(0,0,0,0.15)] lg:grid-cols-[1.05fr_1fr]">
-                <span aria-hidden="true" className="absolute inset-x-0 top-0 z-10 h-[3px] bg-gradient-to-r from-accent via-accent to-play" />
+        <div className="flex min-h-[calc(100vh-12rem)] items-center justify-center py-4">
+            <div className="grid w-full max-w-4xl overflow-hidden border border-border-light bg-surface shadow-ambient lg:grid-cols-[1.05fr_1fr]">
                 {/* Pitch panel: desktop only */}
-                <aside className="relative hidden lg:flex flex-col justify-between gap-10 border-r border-border bg-neutral p-10">
+                <aside className="relative hidden lg:flex flex-col justify-between gap-10 border-r border-border-light bg-base p-10">
                     <div>
                         <Logo className="text-lg" />
                         <h2 className="mt-8 font-heading text-[28px] font-light leading-tight tracking-tight text-primary">
@@ -76,7 +69,7 @@ export const Login = () => {
                     <ul className="space-y-5">
                         {perks.map(({ icon: Icon, title, text }) => (
                             <li key={title} className="flex gap-3">
-                                <span className="mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-sm bg-[color-mix(in_srgb,var(--color-accent)_10%,transparent)]">
+                                <span className="mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-sm bg-accent/10">
                                     <Icon className="h-4 w-4 text-accent" />
                                 </span>
                                 <div>
@@ -86,23 +79,17 @@ export const Login = () => {
                             </li>
                         ))}
                     </ul>
-                    <div className="space-y-4 border-t border-border pt-5">
-                        <div className="flex items-center gap-2 text-[10px] font-mono uppercase tracking-widest text-accent">
-                            <span className="relative flex h-2 w-2">
-                                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent opacity-60" />
-                                <span className="relative inline-flex h-2 w-2 rounded-full bg-accent" />
-                            </span>
-                            Real-time data during market hours
+                    <div className="space-y-3 border-t border-border-light pt-5 text-[10px] font-mono uppercase tracking-widest text-muted">
+                        <div className="flex items-center gap-2">
+                            <Activity className="h-3 w-3 text-accent" /> Real-time data during market hours
                         </div>
-                        <nav className="grid grid-cols-2 gap-2">
-                            {quickLinks.map(({ to, label, icon: Icon, cls }) => (
-                                <Link key={to} to={to}
-                                      className={`group flex items-center gap-2 border px-3 py-2 text-[12px] font-medium transition-all hover:-translate-y-px hover:shadow-ambient ${cls}`}>
-                                    <Icon className="h-3.5 w-3.5 transition-transform group-hover:scale-110" />
-                                    {label}
-                                    <ArrowRight className="ml-auto h-3.5 w-3.5 opacity-0 -translate-x-1 transition-all group-hover:opacity-100 group-hover:translate-x-0" />
-                                </Link>
-                            ))}
+                        <nav className="flex items-center gap-4">
+                            <Link to="/status" className="inline-flex items-center gap-1.5 transition-colors hover:text-primary">
+                                <span className={`h-1.5 w-1.5 rounded-full ${marketOpen ? 'bg-positive animate-pulse' : 'bg-muted'}`} />
+                                Market status <span className={marketOpen ? 'text-positive' : ''}>{marketOpen ? 'Open' : 'Closed'}</span>
+                            </Link>
+                            <Link to="/learn" className="transition-colors hover:text-primary">Learn</Link>
+                            <Link to="/contact" className="transition-colors hover:text-primary">Contact</Link>
                         </nav>
                     </div>
                 </aside>
@@ -120,7 +107,7 @@ export const Login = () => {
                     </p>
 
                     {error && (
-                        <div role="alert" className="mt-6 flex items-start gap-2.5 border border-[color-mix(in_srgb,var(--color-negative)_25%,transparent)] bg-[color-mix(in_srgb,var(--color-negative)_5%,transparent)] px-3.5 py-3 text-[12px] text-negative">
+                        <div role="alert" className="mt-6 flex items-start gap-2.5 border border-negative/25 bg-negative/5 px-3.5 py-3 text-[12px] text-negative">
                             <AlertCircle className="mt-px h-4 w-4 flex-shrink-0" />
                             <span>{error}</span>
                         </div>
@@ -130,7 +117,7 @@ export const Login = () => {
                         type="button"
                         onClick={signIn}
                         disabled={redirecting}
-                        className="mt-8 flex h-11 w-full items-center justify-center gap-3 border border-border bg-white px-4 text-[14px] font-medium text-[#1f1f1f] transition-[box-shadow,background-color,border-color] hover:border-accent hover:bg-[color-mix(in_srgb,var(--color-accent)_5%,transparent)] hover:shadow-[0_0_0_3px_rgba(255,79,0,0.15)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-wait disabled:opacity-80"
+                        className="mt-8 flex h-11 w-full items-center justify-center gap-3 border border-border bg-white px-4 text-[14px] font-medium text-[#1f1f1f] transition-[box-shadow,background-color] hover:bg-[#f8f8f8] hover:shadow-ambient focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-wait disabled:opacity-80"
                     >
                         {redirecting ? <Loader2 className="h-[18px] w-[18px] animate-spin text-[#5f6368]" /> : <GoogleMark />}
                         <span>{redirecting ? 'Redirecting to Google\u2026' : 'Continue with Google'}</span>
@@ -141,9 +128,9 @@ export const Login = () => {
                         We only read your name and email. We never post or see your password.
                     </div>
 
-                    <div className="mt-10 flex flex-col items-start gap-3 border-t border-border-light pt-6">
-                        <Link to="/" className="group inline-flex items-center gap-2 text-[12px] text-muted transition-colors hover:text-accent">
-                            <MoveLeft className="h-5 w-6 transition-transform group-hover:-translate-x-1" /> Keep browsing without an account
+                    <div className="mt-10 flex flex-col-reverse gap-4 border-t border-border-light pt-6 sm:flex-row sm:items-center sm:justify-between">
+                        <Link to="/" className="inline-flex items-center gap-1.5 text-[12px] text-muted transition-colors hover:text-primary">
+                            <ArrowLeft className="h-3.5 w-3.5" /> Keep browsing without an account
                         </Link>
                         <p className="text-[11px] text-muted">
                             By continuing you agree to the{' '}
