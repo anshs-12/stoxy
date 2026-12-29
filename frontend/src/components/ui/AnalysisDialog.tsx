@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import {
   ChevronDown,
   ChevronUp,
@@ -311,6 +311,7 @@ function RateLimitBlock({ retryAfterSeconds: _retryAfterSeconds }: { retryAfterS
 }
 
 function UnauthorizedBlock() {
+  const location = useLocation();
   return (
     <Notice
       icon={<LogIn className="h-4 w-4 text-amber-500" />}
@@ -319,6 +320,7 @@ function UnauthorizedBlock() {
       action={
         <Link
           to="/login"
+          state={{ from: location, feature: 'ai' }}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-accent text-white text-[11px] font-mono hover:bg-accent/90 transition-colors"
         >
           <LogIn className="h-3 w-3" />

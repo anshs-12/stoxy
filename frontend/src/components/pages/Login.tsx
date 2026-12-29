@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { GOOGLE_AUTH_URL, rememberReturnPath } from '../layout/ReturnAfterLogin';
 import { useAuth } from '../../context/AuthContext';
-import { Activity, AlertCircle, MoveLeft, Briefcase, Eye, Loader2, ShieldCheck, Sparkles } from 'lucide-react';
+import { Activity, AlertCircle, Briefcase, Download, Eye, Gauge, ListPlus, Loader2, MousePointerClick, MoveLeft, Newspaper, PieChart, ShieldCheck, Sparkles, TrendingUp, Zap } from 'lucide-react';
 import { Logo } from '../ui/Logo';
 
 const ERRORS: Record<string, string> = {
@@ -36,18 +36,93 @@ const ASCII_CHART = (() => {
     return grid.map(row => row.join('')).join('\n');
 })();
 
-const AsciiBackdrop = ({ className = '' }: { className?: string }) => (
+/** Watchlist art: rows of tickers with a sparkline and day change. */
+const ASCII_WATCHLIST = (() => {
+    const names = ['RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'ICICIBANK', 'SBIN', 'ITC', 'LT', 'BHARTIARTL', 'AXISBANK', 'KOTAKBANK', 'MARUTI', 'TITAN', 'WIPRO'];
+    const bars = '\u2581\u2582\u2583\u2584\u2585\u2586\u2587';
+    let seed = 11;
+    const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    return names.map(n => {
+        const spark = Array.from({ length: 16 }, () => bars[Math.floor(rand() * bars.length)]).join('');
+        const chg = (rand() * 4 - 1.6);
+        return `${n.padEnd(11)} ${spark}  ${chg >= 0 ? '\u25b2' : '\u25bc'} ${Math.abs(chg).toFixed(2)}%  \u2605`;
+    }).join('\n');
+})();
+
+/** Portfolio art: an allocation breakdown as horizontal bars. */
+const ASCII_PORTFOLIO = (() => {
+    const rows: [string, number][] = [['EQUITY', 46], ['BANKING', 31], ['IT', 24], ['FMCG', 17], ['AUTO', 12], ['PHARMA', 9], ['ENERGY', 7], ['METALS', 5]];
+    const lines = rows.map(([k, v]) => `${k.padEnd(8)} \u2502${'\u2588'.repeat(Math.round(v * 0.8))}${'\u2591'.repeat(40 - Math.round(v * 0.8))}\u2502 ${String(v).padStart(2)}%`);
+    return ['\u2500'.repeat(58), ...lines, '\u2500'.repeat(58), 'P&L  +\u20b9 \u2581\u2582\u2584\u2583\u2585\u2586\u2585\u2587\u2587'].join('\n');
+})();
+
+/** AI art: a dotted trend line with sparkle markers on the turning points. */
+const ASCII_AI = (() => {
+    const W = 88, H = 22;
+    const grid = Array.from({ length: H }, () => Array(W).fill(' '));
+    const y = (x: number) => H / 2 + Math.sin(x / 9) * 6 + Math.sin(x / 3.3) * 1.6 - x / 18;
+    for (let x = 0; x < W; x++) {
+        const r = Math.round(y(x));
+        if (r >= 0 && r < H) grid[r][x] = x % 2 ? '\u00b7' : '\u2022';
+        const isPeak = y(x) < y(x - 1) && y(x) <= y(x + 1) || y(x) > y(x - 1) && y(x) >= y(x + 1);
+        if (isPeak && r - 2 >= 0) grid[r - 2][x] = '\u2726';
+    }
+    for (let i = 0; i < 30; i++) { const r = (i * 7) % H, c = (i * 37) % W; if (grid[r][c] === ' ') grid[r][c] = i % 3 ? '\u00b7' : '+'; }
+    return grid.map(row => row.join('')).join('\n');
+})();
+
+const AsciiBackdrop = ({ art, className = '' }: { art: string; className?: string }) => (
     <pre aria-hidden="true"
          className={`pointer-events-none select-none absolute inset-x-0 bottom-0 -z-10 overflow-hidden p-0 m-0 font-mono text-[11px] leading-[11px] text-accent opacity-[0.2] [mask-image:linear-gradient(to_top,black_40%,transparent)] ${className}`}>
-        {ASCII_CHART}
+        {art}
     </pre>
 );
 
-const perks = [
-    { icon: Eye, title: 'Watchlists', text: 'Track the stocks you care about with live prices.' },
-    { icon: Briefcase, title: 'Portfolio', text: 'Log holdings and see P&L, allocation and exports.' },
-    { icon: Sparkles, title: 'AI analysis', text: 'News-aware summaries for any stock or index.' },
-];
+type Perk = { icon: typeof Eye; title: string; text: string };
+type Variant = { eyebrow: string; title: ReactNode; subtitle: string; pitchA: string; pitchB: string; blurb: string; perks: Perk[]; art: string };
+
+const VARIANTS: Record<'default' | 'watchlist' | 'portfolio' | 'ai', Variant> = {
+    default: {
+        eyebrow: 'Welcome', title: 'Sign in to Stoxy', subtitle: 'One click with your Google account. No passwords to remember.',
+        pitchA: 'Your market,', pitchB: 'one quiet screen.', blurb: 'Live NSE & BSE data is free for everyone. Sign in to keep your own lists and holdings.',
+        art: ASCII_CHART,
+        perks: [
+            { icon: Eye, title: 'Watchlists', text: 'Track the stocks you care about with live prices.' },
+            { icon: Briefcase, title: 'Portfolio', text: 'Log holdings and see P&L, allocation and exports.' },
+            { icon: Sparkles, title: 'AI analysis', text: 'News-aware summaries for any stock or index.' },
+        ],
+    },
+    watchlist: {
+        eyebrow: 'Watchlists', title: 'Sign in to open your watchlists', subtitle: 'Your lists are saved to your account and follow you to any device.',
+        pitchA: 'Every stock you follow,', pitchB: 'live on one list.', blurb: 'Group the names you care about and watch them tick in real time.',
+        art: ASCII_WATCHLIST,
+        perks: [
+            { icon: ListPlus, title: 'Multiple lists', text: 'Split ideas, holdings-to-be and sectors into separate lists.' },
+            { icon: Zap, title: 'Live prices', text: 'Price and day change stream in while the market is open.' },
+            { icon: MousePointerClick, title: 'One click to detail', text: 'Jump from any row to the full chart and AI analysis.' },
+        ],
+    },
+    portfolio: {
+        eyebrow: 'Portfolio', title: 'Sign in to track your portfolio', subtitle: 'Your holdings stay private to your account. Only you can see them.',
+        pitchA: 'Know where you stand,', pitchB: 'down to the rupee.', blurb: 'Log what you own once and Stoxy keeps the numbers current for you.',
+        art: ASCII_PORTFOLIO,
+        perks: [
+            { icon: TrendingUp, title: 'Live P&L', text: 'Unrealised gain and loss on every holding, updated live.' },
+            { icon: PieChart, title: 'Allocation', text: 'See how your money splits across stocks and sectors.' },
+            { icon: Download, title: 'Export', text: 'Download your holdings any time as a spreadsheet.' },
+        ],
+    },
+    ai: {
+        eyebrow: 'AI analysis', title: 'Sign in to run AI analysis', subtitle: 'Free accounts get a daily allowance of AI analyses.',
+        pitchA: 'The news behind the move,', pitchB: 'in plain English.', blurb: 'Stoxy reads the latest headlines and price action, then sums up what matters.',
+        art: ASCII_AI,
+        perks: [
+            { icon: Newspaper, title: 'News-aware', text: 'Grounded in recent headlines for the stock or index.' },
+            { icon: Sparkles, title: 'Clear summary', text: 'Key drivers, risks and context in a few short paragraphs.' },
+            { icon: Gauge, title: 'Any stock or index', text: 'Run it from any detail page with one click.' },
+        ],
+    },
+};
 
 const GoogleMark = () => (
     <svg viewBox="0 0 24 24" className="h-[18px] w-[18px] flex-shrink-0" aria-hidden="true">
@@ -64,6 +139,8 @@ export const Login = () => {
     const [params] = useSearchParams();
     const [redirecting, setRedirecting] = useState(false);
     const from: string = location.state?.from?.pathname || '/';
+    const feature: string | undefined = location.state?.feature;
+    const v = VARIANTS[feature === 'ai' ? 'ai' : from.startsWith('/watchlist') ? 'watchlist' : from.startsWith('/portfolio') ? 'portfolio' : 'default'];
     const errorKey = params.get('error');
     const error = errorKey !== null ? (ERRORS[errorKey] ?? ERRORS.oauth) : null;
 
@@ -87,19 +164,19 @@ export const Login = () => {
             <div className="grid w-full max-w-4xl overflow-hidden border border-border-light bg-surface shadow-ambient lg:grid-cols-[1.05fr_1fr]">
                 {/* Pitch panel: desktop only */}
                 <aside className="relative isolate overflow-hidden hidden lg:flex flex-col justify-between gap-10 border-r border-border-light bg-base p-10">
-                    <AsciiBackdrop />
+                    <AsciiBackdrop art={v.art} />
                     <div>
                         <Logo className="text-lg" />
                         <h2 className="mt-8 font-heading text-[28px] font-light leading-tight tracking-tight text-primary">
-                            Your market,<br />
-                            <span className="font-semibold">one quiet screen.</span>
+                            {v.pitchA}<br />
+                            <span className="font-semibold">{v.pitchB}</span>
                         </h2>
                         <p className="mt-3 max-w-xs text-[13px] leading-relaxed text-muted">
-                            Live NSE data is free for everyone. Sign in to keep your own lists and holdings.
+                            {v.blurb}
                         </p>
                     </div>
                     <ul className="space-y-5">
-                        {perks.map(({ icon: Icon, title, text }) => (
+                        {v.perks.map(({ icon: Icon, title, text }) => (
                             <li key={title} className="flex gap-3">
                                 <span className="mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-sm bg-accent/10">
                                     <Icon className="h-4 w-4 text-accent" />
@@ -120,15 +197,13 @@ export const Login = () => {
 
                 {/* Sign-in panel */}
                 <section className="relative isolate overflow-hidden flex flex-col justify-center px-6 py-10 sm:px-12 sm:py-14">
-                    <AsciiBackdrop className="lg:hidden !opacity-[0.1]" />
-                    <p className="text-[10px] font-mono uppercase tracking-widest text-muted">Welcome</p>
+                    <AsciiBackdrop art={v.art} className="lg:hidden !opacity-[0.1]" />
+                    <p className="text-[10px] font-mono uppercase tracking-widest text-muted">{v.eyebrow}</p>
                     <h1 className="mt-2 font-heading text-2xl font-semibold tracking-tight text-primary">
-                        Sign in to Stoxy<span className="text-accent">.</span>
+                        {v.title}<span className="text-accent">.</span>
                     </h1>
                     <p className="mt-2 text-[13px] leading-relaxed text-muted">
-                        {from !== '/'
-                            ? <>You need an account to open <span className="font-mono text-primary">{from}</span>.</>
-                            : 'One click with your Google account. No passwords to remember.'}
+                        {v.subtitle}
                     </p>
 
                     {error && (

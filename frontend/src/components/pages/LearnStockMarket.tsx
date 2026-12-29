@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 
 const MODULES = [
-  { icon: BookOpen, title: 'Basics & Terminology', desc: 'Stocks, indices, exchanges, order types, and how the NSE actually works.' },
+  { icon: BookOpen, title: 'Basics & Terminology', desc: 'Stocks, indices, exchanges, order types, and how NSE and BSE actually work.' },
   { icon: TrendingUp, title: 'Candlestick Patterns', desc: 'Recognizing reversal and continuation setups at a glance.' },
   { icon: LineChart, title: 'Technical Analysis', desc: 'Support, resistance, trends, and reading price action.' },
   { icon: PieChart, title: 'Fundamental Analysis', desc: 'P/E, EPS, balance sheets, and what annual reports really say.' },

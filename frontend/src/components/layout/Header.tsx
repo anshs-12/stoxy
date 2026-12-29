@@ -1,7 +1,7 @@
 import { prefetchIndex, prefetchOnIntent, prefetchStock } from '../../lib/prefetch';
 import {useState, useEffect, useRef} from 'react';
 import {NavLink, useLocation, useNavigate} from 'react-router-dom';
-import {Search, Github, User, ChevronDown, LogOut, Menu, Moon, Sun} from 'lucide-react';
+import {Search, Github, User, ChevronDown, ArrowRight, LogOut, Menu, Moon, Star, Sun} from 'lucide-react';
 import {stocksApi, indexApi} from '../../lib/api';
 import {useAuth} from '../../context/AuthContext';
 import {useTheme} from '../../context/ThemeContext';
@@ -25,50 +25,81 @@ interface IndexSearchResult {
     instrumentKey: string;
 }
 
-// Isolated so the once-a-second clock tick doesn't re-render the whole header.
-const HeaderClock = () => {
+// Once-a-second tick, kept in small leaf components so it doesn't re-render the whole header.
+const useNow = () => {
     const [now, setNow] = useState(() => Date.now());
-
     useEffect(() => {
-        const tick = () => setNow(Date.now());
-        const timer = setInterval(() => {
-            if (!document.hidden) tick();
-        }, 1000);
-        const onVisibility = () => {
-            if (!document.hidden) tick();
-        };
-        document.addEventListener('visibilitychange', onVisibility);
+        const tick = () => { if (!document.hidden) setNow(Date.now()); };
+        const timer = setInterval(tick, 1000);
+        document.addEventListener('visibilitychange', tick);
         return () => {
             clearInterval(timer);
-            document.removeEventListener('visibilitychange', onVisibility);
+            document.removeEventListener('visibilitychange', tick);
         };
     }, []);
+    return now;
+};
 
-    const date = new Date(now).toLocaleDateString('en-IN', {
-        weekday: 'short', day: '2-digit', month: 'short',
-    });
-    const time = new Date(now).toLocaleTimeString('en-IN', {
-        hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-    });
+const MarketLive = () => {
+    useNow(); // re-evaluate open/closed as time passes
     const open = isMarketOpen();
-
     return (
-        <div className="hidden lg:flex items-center gap-2 border border-border-light rounded-none px-3 py-1.5 bg-surface">
-            <span className="text-[10px] font-mono text-muted tracking-wide">{date}</span>
-            <span className="text-[10px] text-muted/50">|</span>
-            <div className="flex items-center gap-1.5">
-                <div
-                    className={`h-1.5 w-1.5 rounded-full flex-shrink-0 ${open ? 'bg-positive animate-pulse' : 'bg-muted'}`}/>
-                <span className={`text-[10px] font-mono tracking-wider ${
-                    open ? 'text-positive' : 'text-muted'
-                }`}>
-                    {open ? 'NSE Open' : 'Closed'}
-                </span>
-            </div>
-            <span className="text-[10px] text-muted/50">|</span>
-            <span
-                className="text-[10px] font-mono text-primary font-semibold tracking-widest tabular-nums">{time}</span>
+        <NavLink to="/status" title="Market status"
+                 className="hidden md:inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.14em] text-muted transition-colors hover:text-primary">
+            <span className="relative flex h-1.5 w-1.5">
+                {open && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-positive opacity-60 motion-reduce:animate-none" />}
+                <span className={`relative inline-flex h-1.5 w-1.5 rounded-full ${open ? 'bg-positive' : 'bg-muted'}`} />
+            </span>
+            <span className={open ? 'text-positive' : ''}>{open ? 'Market live' : 'Market closed'}</span>
+        </NavLink>
+    );
+};
+
+const HeaderTime = () => {
+    const now = useNow();
+    const date = new Date(now).toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'Asia/Kolkata' });
+    const time = new Date(now).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' });
+    return (
+        <div className="pointer-events-none absolute left-1/2 top-1/2 hidden -translate-x-1/2 -translate-y-1/2 xl:flex items-baseline gap-2 font-mono">
+            <span className="text-[11px] text-muted">{date}</span>
+            <span className="text-[13px] font-medium tabular-nums text-primary">{time}</span>
+            <span className="text-[10px] text-muted">IST</span>
         </div>
+    );
+};
+
+const GITHUB_REPO = 'anshs-12/stoxy';
+
+// Public star count, cached for the session so we hit GitHub's API at most once per visit.
+const GithubStars = () => {
+    const [stars, setStars] = useState<number | null>(() => {
+        const v = sessionStorage.getItem('gh-stars');
+        return v == null ? null : Number(v);
+    });
+    useEffect(() => {
+        if (stars != null) return;
+        const ctrl = new AbortController();
+        fetch(`https://api.github.com/repos/${GITHUB_REPO}`, { signal: ctrl.signal })
+            .then(r => (r.ok ? r.json() : null))
+            .then(d => {
+                if (typeof d?.stargazers_count === 'number') {
+                    sessionStorage.setItem('gh-stars', String(d.stargazers_count));
+                    setStars(d.stargazers_count);
+                }
+            })
+            .catch(() => {});
+        return () => ctrl.abort();
+    }, [stars]);
+    return (
+        <a href={`https://github.com/${GITHUB_REPO}`} target="_blank" rel="noopener noreferrer"
+           aria-label={`Star on GitHub${stars != null ? ` (${stars} stars)` : ''}`}
+           className="group hidden sm:inline-flex h-8 items-center gap-2 px-1.5 text-muted transition-colors hover:text-primary">
+            <Github className="h-4 w-4"/>
+            <span className="inline-flex items-center gap-1 text-amber-500 dark:text-amber-400">
+                <Star className="h-3.5 w-3.5 transition-transform duration-300 group-hover:rotate-[72deg] group-hover:fill-current"/>
+                {stars != null && <span className="font-mono text-[12px] font-medium tabular-nums">{stars.toLocaleString('en-IN')}</span>}
+            </span>
+        </a>
     );
 };
 
@@ -83,6 +114,24 @@ export const Header = ({onMenuClick}: { onMenuClick?: () => void }) => {
     const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
     const dropdownRef = useRef<HTMLDivElement>(null);
     const profileRef = useRef<HTMLDivElement>(null);
+    const inputRef = useRef<HTMLInputElement>(null);
+
+    // "/" or Cmd/Ctrl+K jumps to search from anywhere (except while typing in a field).
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => {
+            const t = e.target as HTMLElement;
+            const typing = t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName);
+            if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !typing)) {
+                e.preventDefault();
+                inputRef.current?.focus();
+            } else if (e.key === 'Escape' && t === inputRef.current) {
+                inputRef.current?.blur();
+                setShowDropdown(false);
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, []);
     const {user, logout} = useAuth();
     const {theme, setTheme, isDark} = useTheme();
 
@@ -147,8 +196,9 @@ export const Header = ({onMenuClick}: { onMenuClick?: () => void }) => {
 
     return (
         <header
-            className="bg-base border-b border-border-light px-3 sm:px-4 md:px-6 h-14 flex items-center gap-3 md:gap-6 flex-shrink-0 transition-colors">
-            <div className="flex items-center gap-2 flex-shrink-0">
+            className="relative bg-base border-b border-border-light px-3 sm:px-4 md:px-6 h-14 flex items-center gap-3 md:gap-6 flex-shrink-0 transition-colors">
+            {/* Left: brand + market state */}
+            <div className="flex items-center gap-2 md:gap-6 flex-shrink-0">
                 <button className="md:hidden p-1.5 -ml-1 rounded-md text-muted hover:text-primary hover:bg-neutral transition-colors"
                         onClick={onMenuClick} aria-label="Open menu">
                     <Menu className="h-5 w-5"/>
@@ -157,18 +207,24 @@ export const Header = ({onMenuClick}: { onMenuClick?: () => void }) => {
                          className="flex items-center text-base">
                     <Logo />
                 </NavLink>
+                <span className="hidden md:block h-4 w-px bg-border-light" />
+                <MarketLive />
             </div>
 
-            <div className="flex flex-1 items-center justify-end gap-2 sm:gap-4 min-w-0">
-                {/* Search: fills the bar on phones, fixed width from sm up */}
-                <div className="relative flex-1 sm:flex-none min-w-0" ref={dropdownRef}>
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted"/>
-                    <input type="text" value={query} onChange={e => setQuery(e.target.value)}
-                           placeholder="Search TCS, Reliance..."
-                           className="bg-surface text-[13px] pl-9 pr-4 py-1.5 rounded-none w-full sm:w-56 lg:w-72 border border-border-light outline-none focus:border-border font-sans transition-colors placeholder:text-muted"/>
+            <HeaderTime />
+
+            {/* Right: search + actions */}
+            <div className="flex flex-1 items-center justify-end gap-2 md:gap-3 min-w-0">
+                <div className="relative flex-1 min-w-0 md:flex-none md:w-60 lg:w-72" ref={dropdownRef}>
+                    <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted"/>
+                    <input ref={inputRef} type="text" value={query} onChange={e => setQuery(e.target.value)}
+                           placeholder="Search stocks and indices"
+                           aria-label="Search stocks and indices"
+                           className="peer h-9 w-full bg-surface pl-9 pr-10 text-[13px] font-sans text-primary rounded-none border border-border-light outline-none transition-colors placeholder:text-muted hover:border-border focus:border-accent"/>
+                    <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 hidden sm:inline-flex h-5 min-w-5 items-center justify-center border border-border-light px-1 font-mono text-[10px] text-muted peer-focus:opacity-0 transition-opacity">/</kbd>
                     {(showDropdown && (results.length > 0 || indexResults.length > 0)) && (
                         <div
-                            className="absolute top-full left-0 right-0 sm:right-auto sm:w-80 mt-1 bg-surface border border-border rounded-none z-50 max-h-80 overflow-y-auto shadow-ambient">
+                            className="absolute top-full left-0 right-0 sm:left-auto sm:w-80 mt-1 bg-surface border border-border rounded-none z-50 max-h-80 overflow-y-auto shadow-ambient">
                             {results.length > 0 && (
                                 <>
                                     <div
@@ -222,29 +278,31 @@ export const Header = ({onMenuClick}: { onMenuClick?: () => void }) => {
                     )}
                     {showDropdown && query.length >= 2 && results.length === 0 && indexResults.length === 0 && (
                         <div
-                            className="absolute top-full left-0 right-0 sm:right-auto sm:w-80 mt-1 bg-surface border border-border rounded-none z-50 p-4 shadow-ambient">
+                            className="absolute top-full left-0 right-0 sm:left-auto sm:w-80 mt-1 bg-surface border border-border rounded-none z-50 p-4 shadow-ambient">
                             <p className="text-[12px] text-muted text-center">No stocks or indices found for "{query}"</p>
                         </div>
                     )}
                 </div>
 
-                {/* ── Clock + Market Status ── */}
-                <HeaderClock />
-
-                <div className="flex items-center gap-1 sm:gap-2 text-muted flex-shrink-0">
+                <div className="flex items-center gap-1 text-muted flex-shrink-0">
                     <button
                         onClick={() => setTheme(theme === 'dark' ? 'light' : theme === 'light' ? 'system' : 'dark')}
-                        className="hidden sm:inline-flex hover:text-primary transition-colors p-1.5 rounded-md hover:bg-neutral"
-                        title={`Theme: ${theme}`}
+                        className="hidden sm:inline-flex h-8 w-8 items-center justify-center hover:text-primary transition-colors"
+                        title={`Theme: ${theme}`} aria-label={`Theme: ${theme}`}
                     >
                         {isDark ? <Sun className="h-4 w-4 text-accent"/> : <Moon className="h-4 w-4"/>}
                     </button>
-                    <a href="https://github.com/anshs-12/stoxy" target="_blank" rel="noopener noreferrer" aria-label="GitHub" className="hidden sm:inline-flex hover:text-accent transition-colors p-1.5 rounded-md hover:bg-neutral">
-                        <Github className="h-4 w-4"/>
-                    </a>
+                    <span className="mx-1"><GithubStars /></span>
+
+                    {!user && (
+                        <NavLink to="/login" state={{from: location}}
+                                 className="group hidden sm:inline-flex items-center gap-1.5 pl-3 text-[13px] font-medium text-primary transition-colors hover:text-accent">
+                            Sign in <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5"/>
+                        </NavLink>
+                    )}
 
                     {/* Profile */}
-                    <div className="relative" ref={profileRef}>
+                    <div className={`relative ${user ? '' : 'sm:hidden'}`} ref={profileRef}>
                         <button
                             onClick={() => setShowProfile(v => !v)}
                             aria-label="Account" className="flex items-center gap-1.5 p-1 rounded-md hover:text-primary hover:bg-neutral transition-colors">

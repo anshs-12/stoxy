@@ -1,4 +1,4 @@
-import { useState, useCallback, lazy, Suspense } from "react";
+import { useState, useCallback, useRef, lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider } from "./context/AuthContext";
 import { ToastProvider } from "./context/ToastContext";
@@ -139,6 +139,16 @@ function RouteTracker() {
 function App() {
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const closeSidebar = useCallback(() => setSidebarOpen(false), []);
+    // Height of the scroll area, so the sticky sidebar can fill it exactly.
+    const paneRef = useRef<HTMLDivElement>(null);
+    const [paneH, setPaneH] = useState(0);
+    useEffect(() => {
+        const el = paneRef.current;
+        if (!el) return;
+        const ro = new ResizeObserver(() => setPaneH(el.clientHeight));
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, []);
     // Desktop rail: remembered choice, otherwise collapsed on mid-size screens.
     const [collapsed, setCollapsed] = useState(() => {
         let saved: string | null = null;
@@ -166,14 +176,17 @@ function App() {
                                         onMenuClick={() => setSidebarOpen(true)}
                                     />
                                     <MarketTicker />
-                                    <div className="flex flex-1 overflow-hidden relative">
+                                    {/* One scroll area: sidebar + page side by side, then a full-width footer.
+                                        The sidebar is sticky, so it stays put until the footer scrolls in. */}
+                                    <div ref={paneRef} className="flex-1 overflow-y-auto relative" style={{ ['--pane-h' as string]: paneH ? `${paneH}px` : '100%' }}>
+                                      <div className="flex">
                                         <Sidebar
                                             isOpen={sidebarOpen}
                                             onClose={closeSidebar}
                                             collapsed={collapsed}
                                             onToggleCollapsed={toggleCollapsed}
                                         />
-                                        <main className="flex-1 overflow-y-auto">
+                                        <main className="flex-1 min-w-0">
                                             <div className="max-w-[1320px] mx-auto px-4 md:px-8 py-6 md:py-8">
                                                 <Suspense
                                                     fallback={<PageLoader />}
@@ -276,8 +289,9 @@ function App() {
                                                     </Routes>
                                                 </Suspense>
                                             </div>
-                                            <Footer />
                                         </main>
+                                      </div>
+                                      <Footer />
                                     </div>
                                 </div>
                                 <CookieConsent />

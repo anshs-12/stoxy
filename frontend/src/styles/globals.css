@@ -120,6 +120,20 @@
   .ticker-animate {
     animation: ticker-scroll 40s linear infinite;
   }
+  /* ── Footer landscape ── */
+  @keyframes footer-drift {
+    from { transform: translateX(0); }
+    to { transform: translateX(-50%); }
+  }
+  .footer-drift { animation: footer-drift 90s linear infinite; will-change: transform; }
+  @keyframes footer-twinkle {
+    0%, 100% { opacity: 0.15; }
+    50% { opacity: 0.8; }
+  }
+  .footer-twinkle { animation: footer-twinkle 3.2s ease-in-out infinite; }
+  @media (prefers-reduced-motion: reduce) {
+    .footer-drift, .footer-twinkle { animation: none; }
+  }
   .ticker-animate:hover {
     animation-play-state: paused;
   }

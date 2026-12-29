@@ -91,7 +91,7 @@ export const Sidebar = ({ isOpen, onClose, collapsed, onToggleCollapsed }: Sideb
       />
       <aside
         aria-label="Main navigation"
-        className={`fixed md:relative inset-y-0 left-0 z-50 flex flex-col flex-shrink-0 bg-base border-r border-border-light
+        className={`fixed md:sticky md:top-0 md:self-start md:h-[var(--pane-h)] inset-y-0 left-0 z-50 flex flex-col flex-shrink-0 bg-base border-r border-border-light
           w-64 ${collapsed ? 'md:w-16' : 'md:w-56'}
           transition-[transform,width] duration-300 ease-out
           ${isOpen ? 'translate-x-0 shadow-ambient' : '-translate-x-full'} md:translate-x-0 md:shadow-none`}
@@ -150,9 +150,9 @@ export const Sidebar = ({ isOpen, onClose, collapsed, onToggleCollapsed }: Sideb
           ); })}
         </nav>
 
-        <div className="border-t border-border-light px-3 py-3">
-          {/* Theme + GitHub live in the header from sm up; here for small phones. */}
-          <div className="sm:hidden flex items-center gap-2 px-1 pb-3">
+        {/* Theme + GitHub live in the header from sm up; here for small phones. */}
+        <div className="sm:hidden border-t border-border-light px-3 py-3">
+          <div className="flex items-center gap-2 px-1">
             <button
               onClick={() => setTheme(theme === 'dark' ? 'light' : theme === 'light' ? 'system' : 'dark')}
               className="flex flex-1 items-center gap-2 rounded-md px-2 py-2 text-[12px] text-muted hover:text-primary hover:bg-neutral transition-colors"
@@ -164,12 +164,6 @@ export const Sidebar = ({ isOpen, onClose, collapsed, onToggleCollapsed }: Sideb
                className="p-2 rounded-md text-muted hover:text-accent hover:bg-neutral transition-colors">
               <Github className="h-4 w-4" />
             </a>
-          </div>
-          <div className={`flex items-center ${collapsed ? 'md:justify-center' : ''} px-2`}>
-            <div className="flex items-center gap-2" title={collapsed ? 'v2.0 · NSE Live' : undefined}>
-              <span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
-              <span className={`text-[9px] font-mono text-muted tracking-wider ${rail}`}>v2.0 · NSE Live</span>
-            </div>
           </div>
         </div>
       </aside>

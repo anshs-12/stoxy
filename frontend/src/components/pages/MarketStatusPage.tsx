@@ -107,7 +107,7 @@ const MarketStatusPage = () => {
             Market <span className="text-play">Status</span>
           </h1>
           <p className="text-[13px] font-sans text-muted leading-relaxed max-w-[52ch] mt-1">
-            Live NSE status from the exchange calendar — trading hours, holidays,
+            Live NSE &amp; BSE status from the exchange calendar — trading hours, holidays,
             and the next session, all in one place.
           </p>
         </div>
@@ -127,7 +127,7 @@ const MarketStatusPage = () => {
           <div className="flex items-center gap-2">
             <CalendarClock className="h-3.5 w-3.5 text-muted" />
             <h3 className="text-[9px] text-muted uppercase tracking-widest font-medium">
-              NSE Session
+              Market Session
             </h3>
             <span className="text-[10px] font-mono text-muted">· 09:15 – 15:30 IST</span>
           </div>
@@ -160,7 +160,7 @@ const MarketStatusPage = () => {
                   <span className={`text-[22px] font-mono font-bold tracking-wide ${
                     status.isOpen ? 'text-positive' : 'text-primary'
                   }`}>
-                    {status.isOpen ? 'Open' : 'Closed'}
+                    {status.isOpen ? 'Live' : 'Closed'}
                   </span>
                 </div>
                 <span className="text-[11px] font-mono text-muted">Mon – Fri</span>
@@ -231,7 +231,7 @@ const MarketStatusPage = () => {
           <div className="flex items-center gap-2.5">
             <CalendarDays className="h-5 w-5 text-play" />
             <h3 className="font-heading text-xl md:text-2xl font-semibold text-primary tracking-tight">
-              NSE <span className="text-play">Holidays</span>
+              Market <span className="text-play">Holidays</span>
             </h3>
           </div>
           {holidays && (
@@ -270,7 +270,7 @@ const MarketStatusPage = () => {
 
       <p className="text-[12px] md:text-[13px] font-mono text-primary leading-relaxed">
         Status is computed server-side from the exchange calendar (trading
-        hours + NSE holidays).
+        hours + exchange holidays).
       </p>
     </div>
   );
