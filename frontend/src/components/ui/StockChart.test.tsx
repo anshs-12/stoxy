@@ -231,10 +231,15 @@ describe('<StockChart />', () => {
     const { rerender } = render(<StockChart instrumentKey="K" marketOpen />);
     await waitFor(() => expect(areaSeries().setData).toHaveBeenCalled());
 
+    // Drive animation frames by hand so the test does not depend on runner speed.
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    vi.stubGlobal('cancelAnimationFrame', () => {});
     rerender(<StockChart instrumentKey="K" marketOpen livePrice={110} />);
-    await waitFor(() =>
-      expect(areaSeries().update).toHaveBeenLastCalledWith({ time: Date.UTC(2026, 11, 28, 10, 7) / 1000, value: 110 })
-    );
+    const start = performance.now();
+    for (let i = 1; frames.length && i <= 60; i++) frames.shift()!(start + i * 16);
+    expect(frames).toHaveLength(0);
+    expect(areaSeries().update).toHaveBeenLastCalledWith({ time: Date.UTC(2026, 11, 28, 10, 7) / 1000, value: 110 });
     // Intermediate frames sit between the old and new price.
     const values = areaSeries().update.mock.calls.map((args: any[]) => args[0].value as number);
     expect(values.every((v: number) => v >= 100 && v <= 110)).toBe(true);
