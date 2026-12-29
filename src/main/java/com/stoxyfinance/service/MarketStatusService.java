@@ -135,11 +135,11 @@ public class MarketStatusService {
 
     @PostConstruct
     private void loadHolidays() {
-        String response = restClient.get()
-                .uri("/v2/market/holidays/")
-                .retrieve()
-                .body(String.class);
         try {
+            String response = restClient.get()
+                    .uri("/v2/market/holidays/")
+                    .retrieve()
+                    .body(String.class);
             JsonNode root = objectMapper.readTree(response);
             for (var each : root.path("data")) {
                 if (!each.path("holiday_type").asText().equals("TRADING_HOLIDAY")) continue;
