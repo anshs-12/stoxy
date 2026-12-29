@@ -10,6 +10,7 @@ const productLinks = [
     { to: '/screener', label: 'Screener' },
     { to: '/search', label: 'Search' },
     { to: '/learn', label: 'Learn' },
+    { to: '/status', label: 'Market Status' },
     { to: '/contact', label: 'Contact' },
 ];
 

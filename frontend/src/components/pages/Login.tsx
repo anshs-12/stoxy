@@ -79,7 +79,7 @@ export const Login = () => {
                         ))}
                     </ul>
                     <div className="flex items-center gap-2 text-[10px] font-mono uppercase tracking-widest text-muted">
-                        <Activity className="h-3 w-3 text-accent" /> Real-time via Upstox
+                        <Activity className="h-3 w-3 text-accent" /> Real-time data during market hours
                     </div>
                 </aside>
 
