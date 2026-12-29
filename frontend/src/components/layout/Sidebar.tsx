@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import {
   LayoutGrid, Eye, SlidersHorizontal, Briefcase, Search, BarChart3, Mail, BookOpen,
-  Activity, X, Github, Moon, Sun, Lock, PanelLeftClose, PanelLeftOpen,
+  Activity, HeartPulse, X, Github, Moon, Sun, Lock, PanelLeftClose, PanelLeftOpen,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -10,35 +10,9 @@ import { Logo } from '../ui/Logo';
 
 type NavItem = { to: string; icon: typeof LayoutGrid; label: string; auth?: boolean };
 
-// Full class strings so Tailwind can see them. Resources hovers in the cookie-banner blue.
-const tones = {
-  accent: { hover: 'group-hover:text-accent', active: 'bg-accent/10 text-accent', bar: 'bg-accent', icon: 'text-accent' },
-  play:   { hover: 'group-hover:text-play',   active: 'bg-play/10 text-play',     bar: 'bg-play',   icon: 'text-play' },
-};
-
-const TYPE_MS = 35;
-
-/** On hover the label is "typed" over in colour, one letter at a time, with a caret at the end. */
-const TypeText = ({ text, hoverClass, caretClass }: { text: string; hoverClass: string; caretClass: string }) => (
-  <>
-    <span className="sr-only">{text}</span>
-    {text.split('').map((ch, i) => (
-      <span key={i} aria-hidden="true" style={{ transitionDelay: `${i * TYPE_MS}ms` }}
-            className={`transition-colors duration-0 motion-reduce:!delay-0 ${hoverClass}`}>
-        {ch}
-      </span>
-    ))}
-    {hoverClass && (
-      <span aria-hidden="true" style={{ transitionDelay: `${text.length * TYPE_MS}ms`, animationDelay: `${text.length * TYPE_MS}ms` }}
-            className={`ml-px inline-block h-[1em] w-px align-[-0.1em] opacity-0 transition-opacity duration-0 group-hover:opacity-100 group-hover:animate-pulse motion-reduce:hidden ${caretClass}`} />
-    )}
-  </>
-);
-
-const groups: { title: string; tone: keyof typeof tones; items: NavItem[] }[] = [
+const groups: { title: string; items: NavItem[] }[] = [
   {
     title: 'Markets',
-    tone: 'accent',
     items: [
       { to: '/', icon: LayoutGrid, label: 'Dashboard' },
       { to: '/indices', icon: BarChart3, label: 'Indices' },
@@ -48,7 +22,6 @@ const groups: { title: string; tone: keyof typeof tones; items: NavItem[] }[] = 
   },
   {
     title: 'Your space',
-    tone: 'accent',
     items: [
       { to: '/watchlist', icon: Eye, label: 'Watchlist', auth: true },
       { to: '/portfolio', icon: Briefcase, label: 'Portfolio', auth: true },
@@ -56,10 +29,10 @@ const groups: { title: string; tone: keyof typeof tones; items: NavItem[] }[] = 
   },
   {
     title: 'Resources',
-    tone: 'play',
     items: [
       { to: '/learn', icon: BookOpen, label: 'Learn' },
       { to: '/status', icon: Activity, label: 'Market Status' },
+      { to: '/health', icon: HeartPulse, label: 'System Health' },
       { to: '/contact', icon: Mail, label: 'Contact' },
     ],
   },
@@ -124,7 +97,7 @@ export const Sidebar = ({ isOpen, onClose, collapsed, onToggleCollapsed }: Sideb
         </div>
 
         <nav className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-4 space-y-5">
-          {groups.map((group, gi) => { const tone = tones[group.tone]; return (
+          {groups.map((group, gi) => (
             <div key={group.title}>
               <div className={`flex items-center justify-between pl-3 mb-1.5 ${gi === 0 && collapsed ? 'md:justify-center md:pl-0' : ''}`}>
                 <p className={`text-[11px] font-mono text-muted tracking-widest uppercase ${rail}`}>{group.title}</p>
@@ -148,16 +121,16 @@ export const Sidebar = ({ isOpen, onClose, collapsed, onToggleCollapsed }: Sideb
                     end={to === '/'}
                     title={collapsed ? label : undefined}
                     className={({ isActive }) =>
-                      `group relative flex items-center gap-3 rounded-md px-3 py-2.5 text-[14px] font-sans transition-colors ${
+                      `group relative flex items-center gap-3 rounded-md px-3 py-2.5 text-[13px] font-sans transition-colors ${
                         collapsed ? 'md:justify-center md:px-0' : ''
-                      } ${isActive ? `${tone.active} font-medium` : 'text-muted-heavy hover:bg-neutral'}`
+                      } ${isActive ? 'bg-accent/8 text-accent font-medium' : 'text-muted hover:text-primary hover:bg-neutral'}`
                     }
                   >
                     {({ isActive }) => (
                       <>
-                        {isActive && <span className={`absolute left-0 top-1/2 -translate-y-1/2 h-5 w-0.5 rounded-r-full ${tone.bar}`} />}
-                        <Icon className={`h-[18px] w-[18px] flex-shrink-0 transition-[color,transform] duration-200 group-hover:scale-110 motion-reduce:group-hover:scale-100 ${isActive ? tone.icon : `text-muted ${tone.hover}`}`} />
-                        <span className={`truncate ${rail}`}><TypeText text={label} hoverClass={isActive ? '' : tone.hover} caretClass={tone.bar} /></span>
+                        {isActive && <span className="absolute left-0 top-1/2 -translate-y-1/2 h-5 w-0.5 rounded-r-full bg-accent" />}
+                        <Icon className={`h-4 w-4 flex-shrink-0 ${isActive ? 'text-accent' : 'text-muted group-hover:text-muted-heavy'}`} />
+                        <span className={`truncate ${rail}`}>{label}</span>
                         {auth && !user && <Lock className={`ml-auto h-3 w-3 text-muted/60 ${rail}`} />}
                       </>
                     )}
@@ -165,7 +138,7 @@ export const Sidebar = ({ isOpen, onClose, collapsed, onToggleCollapsed }: Sideb
                 ))}
               </div>
             </div>
-          ); })}
+          ))}
         </nav>
 
         <div className="border-t border-border-light px-3 py-3">

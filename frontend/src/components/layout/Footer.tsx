@@ -96,10 +96,10 @@ export const Footer = () => {
                             WebSocket feed, RAG-powered AI
                             analysis, and a UI built to cut through noise — not add to it.
                         </p>
-                        <div className="flex items-center gap-1.5 mt-4 text-[11.5px] text-positive">
+                        <Link to="/health" className="inline-flex items-center gap-1.5 mt-4 text-[11.5px] text-positive hover:underline underline-offset-2">
                             <span className="w-[5px] h-[5px] bg-positive shadow-[0_0_6px_var(--color-positive)]" />
                             All systems operational
-                        </div>
+                        </Link>
                     </div>
                 </div>
 

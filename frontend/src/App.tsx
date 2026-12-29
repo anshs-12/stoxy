@@ -83,6 +83,9 @@ const LearnStockMarket = lazy(() =>
 const MarketStatusPage = lazy(() =>
     import("./components/pages/MarketStatusPage").then((m) => ({ default: m.default })),
 );
+const HealthPage = lazy(() =>
+    import("./components/pages/HealthPage").then((m) => ({ default: m.default })),
+);
 const PrivacyPolicy = lazy(() =>
     import("./components/pages/PrivacyPolicy").then((m) => ({ default: m.default })),
 );
@@ -228,6 +231,10 @@ function App() {
                                                         <Route
                                                             path="/status"
                                                             element={<MarketStatusPage />}
+                                                        />
+                                                        <Route
+                                                            path="/health"
+                                                            element={<HealthPage />}
                                                         />
                                                         <Route
                                                             path="/privacy"
