@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import {defineConfig, loadEnv, type Plugin} from 'vite';
 import react from '@vitejs/plugin-react';
 
@@ -46,6 +47,12 @@ export default defineConfig(({mode}) => {
                     },
                 },
             },
+        },
+        test: {
+            environment: 'jsdom',
+            setupFiles: ['./src/test/setup.ts'],
+            include: ['src/**/*.test.{ts,tsx}'],
+            restoreMocks: true,
         },
         server: {
             proxy: {

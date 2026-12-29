@@ -6,6 +6,7 @@ import {
     AreaSeries,
     CandlestickSeries,
     HistogramSeries,
+    LastPriceAnimationMode,
     type IChartApi,
     type ISeriesApi,
     type LogicalRange,
@@ -36,7 +37,7 @@ const RANGES: Range[] = ['1D', '1W', '1M', '3M', '6M', '1Y', '5Y', '10Y'];
 // days:    max 1 decade
 // weeks:   no limit
 // months:  no limit
-const INTERVAL_OPTIONS: Record<Range, IntervalOption[]> = {
+export const INTERVAL_OPTIONS: Record<Range, IntervalOption[]> = {
     '1D': [
         { label: '1m',  unit: 'minutes', interval: '1',  isIntraday: true },
         { label: '5m',  unit: 'minutes', interval: '5',  isIntraday: true },
@@ -81,7 +82,7 @@ const INTERVAL_OPTIONS: Record<Range, IntervalOption[]> = {
     ],
 };
 
-const DEFAULT_INTERVAL: Record<Range, IntervalOption> = {
+export const DEFAULT_INTERVAL: Record<Range, IntervalOption> = {
     '1D':  INTERVAL_OPTIONS['1D'][0],  // 1m — must match INITIAL_CHART_INTERVAL (hover prefetch)
     '1W':  INTERVAL_OPTIONS['1W'][0],  // 1h
     '1M':  INTERVAL_OPTIONS['1M'][2],  // 1D
@@ -96,7 +97,7 @@ const DEFAULT_INTERVAL: Record<Range, IntervalOption> = {
 // just before the oldest loaded candle, so each page only carries new candles.
 // Sizes stay inside Upstox's per-request retrieval limits:
 //   minutes ≤15 → 1 month, minutes >15 / hours → 1 quarter, days → 1 decade.
-function pageSpanDays(unit: string, interval: string): number {
+export function pageSpanDays(unit: string, interval: string): number {
     if (unit === 'minutes') return Number(interval) <= 15 ? 27 : 85;
     if (unit === 'hours') return 85;
     if (unit === 'days') return 3 * 365;
@@ -104,16 +105,18 @@ function pageSpanDays(unit: string, interval: string): number {
 }
 
 /** Shift a yyyy-MM-dd date by `days` (calendar arithmetic in UTC, no TZ drift). */
-function shiftDate(ymd: string, days: number): string {
+export function shiftDate(ymd: string, days: number): string {
     const [y, m, d] = ymd.split('-').map(Number);
     const t = new Date(Date.UTC(y, m - 1, d) + days * 86_400_000);
     return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, '0')}-${String(t.getUTCDate()).padStart(2, '0')}`;
 }
 
-const IST_OFFSET = 5.5 * 60 * 60;
-const SESSION_OPEN_SECS = (9 * 60 + 15) * 60; // 09:15 IST
+export const IST_OFFSET = 5.5 * 60 * 60;
+// How long the last candle takes to glide to a new tick's price.
+const TICK_GLIDE_MS = 350;
+export const SESSION_OPEN_SECS = (9 * 60 + 15) * 60; // 09:15 IST
 
-const isIntradayUnit = (unit: string) => unit === 'minutes' || unit === 'hours';
+export const isIntradayUnit = (unit: string) => unit === 'minutes' || unit === 'hours';
 
 function getThemeOptions(isDark: boolean) {
     return {
@@ -136,7 +139,7 @@ function getThemeOptions(isDark: boolean) {
     };
 }
 
-function getColors(isDark: boolean) {
+export function getColors(isDark: boolean) {
     return {
         pos: isDark ? '#5ab870' : '#2e7d32',
         neg: isDark ? '#e06060' : '#c62828',
@@ -153,7 +156,7 @@ interface HoveredData {
 const fmt = (n: number) =>
     n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-const fmtVol = (n?: number): string | null => {
+export const fmtVol = (n?: number): string | null => {
     if (!n || n === 0) return null;
     if (n >= 10_000_000) return `${(n / 10_000_000).toFixed(2)}Cr`;
     if (n >= 100_000)    return `${(n / 100_000).toFixed(2)}L`;
@@ -163,7 +166,7 @@ const fmtVol = (n?: number): string | null => {
 
 // Time mapper — JS Date correctly handles +05:30 offset, no manual IST math needed.
 // Timestamps are shifted by IST_OFFSET so the chart's UTC axis displays IST.
-function toChartTime(date: string, unit: string): number | string {
+export function toChartTime(date: string, unit: string): number | string {
     return isIntradayUnit(unit)
         ? Math.floor(new Date(date).getTime() / 1000) + IST_OFFSET
         : date.slice(0, 10);
@@ -184,7 +187,7 @@ function istToday(): { y: number; m: number; d: number } {
 }
 
 /** Date string of the current week's Monday (IST), matching weekly candle keys. */
-function istWeekStart(): string {
+export function istWeekStart(): string {
     const { y, m, d } = istToday();
     const utc = Date.UTC(y, m - 1, d);
     const dow = new Date(utc).getUTCDay(); // 0 = Sunday
@@ -193,12 +196,12 @@ function istWeekStart(): string {
 }
 
 /** Date string of the first day of the current month (IST). */
-function istMonthStart(): string {
+export function istMonthStart(): string {
     const { y, m } = istToday();
     return `${y}-${pad2(m)}-01`;
 }
 
-function mapCandles(raw: CandleData[], unit: string): ChartPoint[] {
+export function mapCandles(raw: CandleData[], unit: string): ChartPoint[] {
     const seen = new Set<string | number>();
     const points: ChartPoint[] = [];
     for (const candle of raw) {
@@ -243,12 +246,21 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
     const suppressScrollRef  = useRef(false);
     const requestIdRef       = useRef(0);
     const lastLiveRef        = useRef<number | null>(null);
+    const marketOpenRef      = useRef(marketOpen);
+    // In-flight glide of the last candle towards the newest tick.
+    const tweenRef           = useRef<{ raf: number; value: number; finish: () => void } | null>(null);
     const lastLoadAtRef      = useRef(0);
     const loadOlderRef       = useRef<() => void>(() => {});
 
     isDarkRef.current = isDark;
     metaRef.current = { unit: selectedInterval.unit, interval: selectedInterval.interval };
     chartTypeRef.current = chartType;
+    marketOpenRef.current = marketOpen;
+
+    function cancelTween() {
+        if (tweenRef.current) cancelAnimationFrame(tweenRef.current.raf);
+        tweenRef.current = null;
+    }
 
     // Chart instance lives for the component's lifetime; data changes update series.
     useEffect(() => {
@@ -310,6 +322,7 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
         observer.observe(container);
 
         return () => {
+            cancelTween();
             observer.disconnect();
             chart.timeScale().unsubscribeVisibleLogicalRangeChange(onVisibleRangeChange);
             chart.remove();
@@ -363,6 +376,7 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
         setLoading(true);
         setError('');
         setHovered(null);
+        cancelTween();
         dataRef.current = [];
         lastLiveRef.current = null;
         loadingOlderRef.current = false;
@@ -416,6 +430,14 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
         if (visible) chart.timeScale().setVisibleLogicalRange(visible);
         requestAnimationFrame(() => { suppressScrollRef.current = false; });
     }, [chartType]);
+
+    // Pulse the live dot only while the market is open.
+    useEffect(() => {
+        if (seriesTypeRef.current !== 'area') return;
+        seriesRef.current?.applyOptions({
+            lastPriceAnimation: marketOpen ? LastPriceAnimationMode.Continuous : LastPriceAnimationMode.Disabled,
+        });
+    }, [marketOpen]);
 
     // Live price — update the latest candle (or open a new bucket) as ticks arrive.
     useEffect(() => {
@@ -480,10 +502,33 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
         if (append) data.push(point);
         else data[data.length - 1] = point;
 
-        if (seriesTypeRef.current === 'area') {
-            series.update({ time: time as any, value: close });
+        // Glide the line/candle from where it is drawn now to the new price
+        // instead of jumping, so the chart visibly "draws" as ticks stream in.
+        const isArea = seriesTypeRef.current === 'area';
+        const draw = (v: number) => {
+            if (isArea) series.update({ time: time as any, value: v });
+            else series.update({ time: time as any, open, high: Math.max(high, v), low: Math.min(low, v), close: v });
+        };
+        const from = append ? open : (tweenRef.current?.value ?? last.close);
+        // A new candle is starting: land the previous one on its final price first.
+        if (append) tweenRef.current?.finish();
+        cancelTween();
+        const reduceMotion = typeof window !== 'undefined'
+            && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        if (reduceMotion || from === close || document.hidden) {
+            draw(close);
         } else {
-            series.update({ time: time as any, open, high, low, close });
+            const started = performance.now();
+            const step = (now: number) => {
+                // rAF timestamps can precede performance.now() taken this frame; clamp so we never overshoot backwards.
+                const t = Math.min(1, Math.max(0, (now - started) / TICK_GLIDE_MS));
+                const eased = 1 - Math.pow(1 - t, 3); // ease-out cubic
+                const v = from + (close - from) * eased;
+                draw(v);
+                if (t < 1) tweenRef.current = { raf: requestAnimationFrame(step), value: v, finish: () => draw(close) };
+                else tweenRef.current = null;
+            };
+            tweenRef.current = { raf: requestAnimationFrame(step), value: from, finish: () => draw(close) };
         }
 
         const c = getColors(isDarkRef.current);
@@ -499,6 +544,7 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
     function renderSeries(points: ChartPoint[], type: ChartType) {
         const chart = chartRef.current;
         if (!chart) return;
+        cancelTween();
 
         const c = getColors(isDarkRef.current);
         chart.applyOptions({
@@ -525,6 +571,9 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
                     bottomColor: 'rgba(0,0,0,0)',
                     lineWidth: 2,
                     priceLineVisible: false,
+                    lastPriceAnimation: marketOpenRef.current
+                        ? LastPriceAnimationMode.Continuous
+                        : LastPriceAnimationMode.Disabled,
                 });
             } else {
                 seriesRef.current = chart.addSeries(CandlestickSeries, {

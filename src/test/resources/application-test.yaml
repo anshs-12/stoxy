@@ -1,0 +1,17 @@
+# Test profile: no real Postgres/Redis/Upstox/Groq/Qdrant is needed.
+spring:
+  datasource:
+    url: jdbc:h2:mem:stoxy;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE
+    username: sa
+    password: ""
+    driver-class-name: org.h2.Driver
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+  app:
+    jwtExpirationsMS: 3600000
+    jwtSecretKey: dGVzdC1zZWNyZXQta2V5LXRoYXQtaXMtbG9uZy1lbm91Z2gtZm9yLWhzMjU2LXNpZ25pbmc=
+    jwtCookieName: stoxy-test
+app:
+  frontend:
+    url: http://localhost:5173
