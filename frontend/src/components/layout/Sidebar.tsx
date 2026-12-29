@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import {
   LayoutGrid, Eye, SlidersHorizontal, Briefcase, Search, BarChart3, Mail, BookOpen,
-  Activity, X, Github, Moon, Sun, PanelLeftClose, PanelLeftOpen, Lock,
+  Activity, X, Github, Moon, Sun, Lock, PanelLeftClose, PanelLeftOpen,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -99,9 +99,19 @@ export const Sidebar = ({ isOpen, onClose, collapsed, onToggleCollapsed }: Sideb
         <nav className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-4 space-y-5">
           {groups.map((group, gi) => (
             <div key={group.title}>
-              <p className={`px-3 mb-1.5 text-[9px] font-mono text-muted tracking-widest uppercase ${rail}`}>
-                {group.title}
-              </p>
+              <div className={`flex items-center justify-between pl-3 mb-1.5 ${gi === 0 && collapsed ? 'md:justify-center md:pl-0' : ''}`}>
+                <p className={`text-[9px] font-mono text-muted tracking-widest uppercase ${rail}`}>{group.title}</p>
+                {gi === 0 && (
+                  <button
+                    onClick={onToggleCollapsed}
+                    aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                    title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                    className="hidden md:inline-flex p-1 rounded-md text-muted hover:text-primary hover:bg-neutral transition-colors"
+                  >
+                    {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+                  </button>
+                )}
+              </div>
               {collapsed && gi > 0 && <div className="hidden md:block mx-3 mb-2 border-t border-border-light" />}
               <div className="space-y-0.5">
                 {group.items.map(({ to, icon: Icon, label, auth }) => (
@@ -146,19 +156,11 @@ export const Sidebar = ({ isOpen, onClose, collapsed, onToggleCollapsed }: Sideb
               <Github className="h-4 w-4" />
             </a>
           </div>
-          <div className={`flex items-center ${collapsed ? 'md:justify-center' : 'justify-between'} px-2`}>
-            <div className={`flex items-center gap-2 ${rail}`}>
+          <div className={`flex items-center ${collapsed ? 'md:justify-center' : ''} px-2`}>
+            <div className="flex items-center gap-2" title={collapsed ? 'v2.0 · NSE Live' : undefined}>
               <span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
-              <span className="text-[9px] font-mono text-muted tracking-wider">v2.0 · NSE Live</span>
+              <span className={`text-[9px] font-mono text-muted tracking-wider ${rail}`}>v2.0 · NSE Live</span>
             </div>
-            <button
-              onClick={onToggleCollapsed}
-              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              className="hidden md:inline-flex p-1.5 rounded-md text-muted hover:text-primary hover:bg-neutral transition-colors"
-            >
-              {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
-            </button>
           </div>
         </div>
       </aside>
