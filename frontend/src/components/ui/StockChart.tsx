@@ -6,6 +6,7 @@ import {
     AreaSeries,
     CandlestickSeries,
     HistogramSeries,
+    LastPriceAnimationMode,
     type IChartApi,
     type ISeriesApi,
     type LogicalRange,
@@ -111,6 +112,8 @@ function shiftDate(ymd: string, days: number): string {
 }
 
 const IST_OFFSET = 5.5 * 60 * 60;
+// How long the last candle takes to glide to a new tick's price.
+const TICK_GLIDE_MS = 350;
 const SESSION_OPEN_SECS = (9 * 60 + 15) * 60; // 09:15 IST
 
 const isIntradayUnit = (unit: string) => unit === 'minutes' || unit === 'hours';
@@ -243,12 +246,21 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
     const suppressScrollRef  = useRef(false);
     const requestIdRef       = useRef(0);
     const lastLiveRef        = useRef<number | null>(null);
+    const marketOpenRef      = useRef(marketOpen);
+    // In-flight glide of the last candle towards the newest tick.
+    const tweenRef           = useRef<{ raf: number; value: number; finish: () => void } | null>(null);
     const lastLoadAtRef      = useRef(0);
     const loadOlderRef       = useRef<() => void>(() => {});
 
     isDarkRef.current = isDark;
     metaRef.current = { unit: selectedInterval.unit, interval: selectedInterval.interval };
     chartTypeRef.current = chartType;
+    marketOpenRef.current = marketOpen;
+
+    function cancelTween() {
+        if (tweenRef.current) cancelAnimationFrame(tweenRef.current.raf);
+        tweenRef.current = null;
+    }
 
     // Chart instance lives for the component's lifetime; data changes update series.
     useEffect(() => {
@@ -310,6 +322,7 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
         observer.observe(container);
 
         return () => {
+            cancelTween();
             observer.disconnect();
             chart.timeScale().unsubscribeVisibleLogicalRangeChange(onVisibleRangeChange);
             chart.remove();
@@ -363,6 +376,7 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
         setLoading(true);
         setError('');
         setHovered(null);
+        cancelTween();
         dataRef.current = [];
         lastLiveRef.current = null;
         loadingOlderRef.current = false;
@@ -416,6 +430,14 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
         if (visible) chart.timeScale().setVisibleLogicalRange(visible);
         requestAnimationFrame(() => { suppressScrollRef.current = false; });
     }, [chartType]);
+
+    // Pulse the live dot only while the market is open.
+    useEffect(() => {
+        if (seriesTypeRef.current !== 'area') return;
+        seriesRef.current?.applyOptions({
+            lastPriceAnimation: marketOpen ? LastPriceAnimationMode.Continuous : LastPriceAnimationMode.Disabled,
+        });
+    }, [marketOpen]);
 
     // Live price — update the latest candle (or open a new bucket) as ticks arrive.
     useEffect(() => {
@@ -480,10 +502,32 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
         if (append) data.push(point);
         else data[data.length - 1] = point;
 
-        if (seriesTypeRef.current === 'area') {
-            series.update({ time: time as any, value: close });
+        // Glide the line/candle from where it is drawn now to the new price
+        // instead of jumping, so the chart visibly "draws" as ticks stream in.
+        const isArea = seriesTypeRef.current === 'area';
+        const draw = (v: number) => {
+            if (isArea) series.update({ time: time as any, value: v });
+            else series.update({ time: time as any, open, high: Math.max(high, v), low: Math.min(low, v), close: v });
+        };
+        const from = append ? open : (tweenRef.current?.value ?? last.close);
+        // A new candle is starting: land the previous one on its final price first.
+        if (append) tweenRef.current?.finish();
+        cancelTween();
+        const reduceMotion = typeof window !== 'undefined'
+            && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        if (reduceMotion || from === close || document.hidden) {
+            draw(close);
         } else {
-            series.update({ time: time as any, open, high, low, close });
+            const started = performance.now();
+            const step = (now: number) => {
+                const t = Math.min(1, (now - started) / TICK_GLIDE_MS);
+                const eased = 1 - Math.pow(1 - t, 3); // ease-out cubic
+                const v = from + (close - from) * eased;
+                draw(v);
+                if (t < 1) tweenRef.current = { raf: requestAnimationFrame(step), value: v, finish: () => draw(close) };
+                else tweenRef.current = null;
+            };
+            tweenRef.current = { raf: requestAnimationFrame(step), value: from, finish: () => draw(close) };
         }
 
         const c = getColors(isDarkRef.current);
@@ -499,6 +543,7 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
     function renderSeries(points: ChartPoint[], type: ChartType) {
         const chart = chartRef.current;
         if (!chart) return;
+        cancelTween();
 
         const c = getColors(isDarkRef.current);
         chart.applyOptions({
@@ -525,6 +570,9 @@ export const StockChart = ({ instrumentKey, livePrice, marketOpen = false }: Sto
                     bottomColor: 'rgba(0,0,0,0)',
                     lineWidth: 2,
                     priceLineVisible: false,
+                    lastPriceAnimation: marketOpenRef.current
+                        ? LastPriceAnimationMode.Continuous
+                        : LastPriceAnimationMode.Disabled,
                 });
             } else {
                 seriesRef.current = chart.addSeries(CandlestickSeries, {
