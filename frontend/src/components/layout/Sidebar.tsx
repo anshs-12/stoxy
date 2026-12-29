@@ -10,10 +10,10 @@ import { Logo } from '../ui/Logo';
 
 type NavItem = { to: string; icon: typeof LayoutGrid; label: string; auth?: boolean };
 
-// Full class strings so Tailwind can see them. Resources uses the same blue as the cookie banner.
+// Full class strings so Tailwind can see them. Resources hovers in the cookie-banner blue.
 const tones = {
-  accent: { title: 'text-muted',       hover: 'group-hover:text-accent', active: 'bg-accent/10 text-accent', bar: 'bg-accent', icon: 'text-accent' },
-  play:   { title: 'text-play',        hover: 'group-hover:text-play',   active: 'bg-play/10 text-play',     bar: 'bg-play',   icon: 'text-play' },
+  accent: { hover: 'group-hover:text-accent', active: 'bg-accent/10 text-accent', bar: 'bg-accent', icon: 'text-accent' },
+  play:   { hover: 'group-hover:text-play',   active: 'bg-play/10 text-play',     bar: 'bg-play',   icon: 'text-play' },
 };
 
 const TYPE_MS = 35;
@@ -127,7 +127,7 @@ export const Sidebar = ({ isOpen, onClose, collapsed, onToggleCollapsed }: Sideb
           {groups.map((group, gi) => { const tone = tones[group.tone]; return (
             <div key={group.title}>
               <div className={`flex items-center justify-between pl-3 mb-1.5 ${gi === 0 && collapsed ? 'md:justify-center md:pl-0' : ''}`}>
-                <p className={`text-[10px] font-mono tracking-widest uppercase ${tone.title} ${rail}`}>{group.title}</p>
+                <p className={`text-[11px] font-mono text-muted tracking-widest uppercase ${rail}`}>{group.title}</p>
                 {gi === 0 && (
                   <button
                     onClick={onToggleCollapsed}
