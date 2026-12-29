@@ -6,6 +6,7 @@ import {stocksApi, indexApi} from '../../lib/api';
 import {useAuth} from '../../context/AuthContext';
 import {useTheme} from '../../context/ThemeContext';
 import {isMarketOpen} from '../../lib/utils';
+import {Logo} from '../ui/Logo';
 
 interface SearchResult {
     stockName: string;
@@ -153,9 +154,8 @@ export const Header = ({onMenuClick}: { onMenuClick?: () => void }) => {
                     <Menu className="h-5 w-5"/>
                 </button>
                 <NavLink to="/"
-                         className="flex items-center gap-1 text-base font-heading font-semibold tracking-tight whitespace-nowrap">
-                    <span className="text-primary">Stoxy</span>
-                    <span className="text-accent">.</span>
+                         className="flex items-center text-base">
+                    <Logo />
                 </NavLink>
             </div>
 

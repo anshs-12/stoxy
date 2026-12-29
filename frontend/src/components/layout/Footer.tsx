@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { Github, TrendingUp, Coffee, Mail, ShieldCheck, ScrollText, Cookie } from 'lucide-react';
 import { requestConsentReopen } from '../../lib/consent';
+import { Logo } from '../ui/Logo';
 
 const productLinks = [
     { to: '/', label: 'Dashboard' },
@@ -30,9 +31,7 @@ export const Footer = () => {
                             <div className="h-7 w-7 bg-neutral flex items-center justify-center">
                                 <TrendingUp className="h-3.5 w-3.5 text-accent" />
                             </div>
-                            <div className="font-heading font-semibold text-base tracking-tight text-primary">
-                                Stoxy <span className="text-accent">Finance</span>
-                            </div>
+                            <Logo className="text-base" />
                         </div>
                         <p className="text-[12.5px] text-muted leading-[1.7] max-w-[280px] mb-4">
                             Live NSE prices, watchlists, portfolio tracking, and AI-powered

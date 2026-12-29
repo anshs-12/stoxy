@@ -3,6 +3,8 @@ import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { GOOGLE_AUTH_URL, rememberReturnPath } from '../layout/ReturnAfterLogin';
 import { useAuth } from '../../context/AuthContext';
 import { Activity, AlertCircle, ArrowLeft, Briefcase, Eye, Loader2, ShieldCheck, Sparkles } from 'lucide-react';
+import { Logo } from '../ui/Logo';
+import { isMarketOpen } from '../../lib/utils';
 
 const ERRORS: Record<string, string> = {
     oauth: 'Google sign-in didn\u2019t complete. Please try again.',
@@ -29,6 +31,7 @@ export const Login = () => {
     const location = useLocation();
     const [params] = useSearchParams();
     const [redirecting, setRedirecting] = useState(false);
+    const marketOpen = isMarketOpen();
     const from: string = location.state?.from?.pathname || '/';
     const errorKey = params.get('error');
     const error = errorKey !== null ? (ERRORS[errorKey] ?? ERRORS.oauth) : null;
@@ -54,9 +57,7 @@ export const Login = () => {
                 {/* Pitch panel: desktop only */}
                 <aside className="relative hidden lg:flex flex-col justify-between gap-10 border-r border-border-light bg-base p-10">
                     <div>
-                        <span className="font-heading text-lg font-semibold tracking-tight text-primary">
-                            Stoxy<span className="text-accent">.</span>
-                        </span>
+                        <Logo className="text-lg" />
                         <h2 className="mt-8 font-heading text-[28px] font-light leading-tight tracking-tight text-primary">
                             Your market,<br />
                             <span className="font-semibold">one quiet screen.</span>
@@ -78,8 +79,18 @@ export const Login = () => {
                             </li>
                         ))}
                     </ul>
-                    <div className="flex items-center gap-2 text-[10px] font-mono uppercase tracking-widest text-muted">
-                        <Activity className="h-3 w-3 text-accent" /> Real-time data during market hours
+                    <div className="space-y-3 border-t border-border-light pt-5 text-[10px] font-mono uppercase tracking-widest text-muted">
+                        <div className="flex items-center gap-2">
+                            <Activity className="h-3 w-3 text-accent" /> Real-time data during market hours
+                        </div>
+                        <nav className="flex items-center gap-4">
+                            <Link to="/status" className="inline-flex items-center gap-1.5 transition-colors hover:text-primary">
+                                <span className={`h-1.5 w-1.5 rounded-full ${marketOpen ? 'bg-positive animate-pulse' : 'bg-muted'}`} />
+                                Market status <span className={marketOpen ? 'text-positive' : ''}>{marketOpen ? 'Open' : 'Closed'}</span>
+                            </Link>
+                            <Link to="/learn" className="transition-colors hover:text-primary">Learn</Link>
+                            <Link to="/contact" className="transition-colors hover:text-primary">Contact</Link>
+                        </nav>
                     </div>
                 </aside>
 
