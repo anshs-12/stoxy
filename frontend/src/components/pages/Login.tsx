@@ -10,6 +10,39 @@ const ERRORS: Record<string, string> = {
     access_denied: 'You cancelled the Google sign-in.',
 };
 
+/** Deterministic ASCII candlestick chart used as a faint background texture. */
+const ASCII_CHART = (() => {
+    const rows = 26, candles = 44;
+    let seed = 7;
+    const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    let price = 9;
+    const bars = Array.from({ length: candles }, () => {
+        const open = price;
+        price = Math.max(3, Math.min(rows - 3, price + (rand() - 0.42) * 3.2));
+        const close = price;
+        return { open, close, high: Math.max(open, close) + rand() * 2, low: Math.min(open, close) - rand() * 2 };
+    });
+    const grid: string[][] = Array.from({ length: rows }, (_, r) =>
+        Array.from({ length: candles * 2 }, (_, c) => (r % 5 === 0 && c % 2 === 0 ? '\u00b7' : ' ')));
+    bars.forEach((b, i) => {
+        const col = i * 2;
+        for (let r = 0; r < rows; r++) {
+            const y = rows - 1 - r; // row 0 at the top
+            if (y > b.high || y < b.low) continue;
+            const inBody = y <= Math.max(b.open, b.close) && y >= Math.min(b.open, b.close);
+            grid[r][col] = inBody ? (b.close >= b.open ? '\u2588' : '\u2592') : '\u2502';
+        }
+    });
+    return grid.map(row => row.join('')).join('\n');
+})();
+
+const AsciiBackdrop = ({ className = '' }: { className?: string }) => (
+    <pre aria-hidden="true"
+         className={`pointer-events-none select-none absolute inset-x-0 bottom-0 -z-10 overflow-hidden p-0 m-0 font-mono text-[11px] leading-[11px] text-accent opacity-[0.2] [mask-image:linear-gradient(to_top,black_40%,transparent)] ${className}`}>
+        {ASCII_CHART}
+    </pre>
+);
+
 const perks = [
     { icon: Eye, title: 'Watchlists', text: 'Track the stocks you care about with live prices.' },
     { icon: Briefcase, title: 'Portfolio', text: 'Log holdings and see P&L, allocation and exports.' },
@@ -53,7 +86,8 @@ export const Login = () => {
         <div className="flex min-h-[calc(100vh-12rem)] items-center justify-center py-4">
             <div className="grid w-full max-w-4xl overflow-hidden border border-border-light bg-surface shadow-ambient lg:grid-cols-[1.05fr_1fr]">
                 {/* Pitch panel: desktop only */}
-                <aside className="relative hidden lg:flex flex-col justify-between gap-10 border-r border-border-light bg-base p-10">
+                <aside className="relative isolate overflow-hidden hidden lg:flex flex-col justify-between gap-10 border-r border-border-light bg-base p-10">
+                    <AsciiBackdrop />
                     <div>
                         <Logo className="text-lg" />
                         <h2 className="mt-8 font-heading text-[28px] font-light leading-tight tracking-tight text-primary">
@@ -85,7 +119,8 @@ export const Login = () => {
                 </aside>
 
                 {/* Sign-in panel */}
-                <section className="flex flex-col justify-center px-6 py-10 sm:px-12 sm:py-14">
+                <section className="relative isolate overflow-hidden flex flex-col justify-center px-6 py-10 sm:px-12 sm:py-14">
+                    <AsciiBackdrop className="lg:hidden !opacity-[0.1]" />
                     <p className="text-[10px] font-mono uppercase tracking-widest text-muted">Welcome</p>
                     <h1 className="mt-2 font-heading text-2xl font-semibold tracking-tight text-primary">
                         Sign in to Stoxy<span className="text-accent">.</span>
