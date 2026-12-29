@@ -1,6 +1,6 @@
 import { prefetchOnIntent, prefetchStock } from '../../lib/prefetch';
 import {useEffect, useState} from 'react';
-import {useNavigate} from 'react-router-dom';
+import {Link, useNavigate} from 'react-router-dom';
 import {Plus, Trash2, Loader2, X, AlertTriangle} from 'lucide-react';
 import {useWatchlist} from '../../hooks/useWatchlist';
 import {tickerApi} from "@/lib/api.ts";
@@ -83,10 +83,10 @@ export const Watchlist = () => {
         <div className="text-center py-20">
             <p className="text-sm text-negative font-sans mb-2">⚠ Authentication Required</p>
             <p className="text-[13px] text-muted max-w-md mx-auto mb-4">{error}</p>
-            <a href={`${import.meta.env.VITE_API_URL}/oauth2/authorization/google`}
+            <Link to="/login" state={{from: {pathname: '/watchlist'}}}
                className="inline-block px-5 py-2 bg-primary text-base text-[12px] font-medium hover:bg-primary/90 transition-colors">
-                Login with Google
-            </a>
+                Sign in
+            </Link>
         </div>
     );
 

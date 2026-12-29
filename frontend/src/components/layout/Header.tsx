@@ -1,6 +1,6 @@
 import { prefetchIndex, prefetchOnIntent, prefetchStock } from '../../lib/prefetch';
 import {useState, useEffect, useRef} from 'react';
-import {NavLink, useNavigate} from 'react-router-dom';
+import {NavLink, useLocation, useNavigate} from 'react-router-dom';
 import {Search, Github, User, ChevronDown, LogOut, Menu, Moon, Sun} from 'lucide-react';
 import {stocksApi, indexApi} from '../../lib/api';
 import {useAuth} from '../../context/AuthContext';
@@ -78,6 +78,7 @@ export const Header = ({onMenuClick}: { onMenuClick?: () => void }) => {
     const [showDropdown, setShowDropdown] = useState(false);
     const [showProfile, setShowProfile] = useState(false);
     const navigate = useNavigate();
+    const location = useLocation();
     const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
     const dropdownRef = useRef<HTMLDivElement>(null);
     const profileRef = useRef<HTMLDivElement>(null);
@@ -277,10 +278,10 @@ export const Header = ({onMenuClick}: { onMenuClick?: () => void }) => {
                                         </button>
                                     </>
                                 ) : (
-                                    <a href={`${import.meta.env.VITE_API_URL}/oauth2/authorization/google`}
+                                    <NavLink to="/login" state={{from: location}} onClick={() => setShowProfile(false)}
                                        className="flex items-center gap-3 px-4 py-3 text-[13px] hover:bg-neutral transition-colors text-primary">
-                                        <User className="h-4 w-4 text-muted"/> Sign in with Google
-                                    </a>
+                                        <User className="h-4 w-4 text-muted"/> Sign in
+                                    </NavLink>
                                 )}
                             </div>
                         )}

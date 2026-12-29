@@ -8,6 +8,7 @@ import { Header } from "./components/layout/Header";
 import { Sidebar } from "./components/layout/Sidebar";
 import { MarketTicker } from "./components/layout/MarketTicker";
 import { Footer } from "./components/layout/Footer";
+import { ReturnAfterLogin } from "./components/layout/ReturnAfterLogin";
 import { PageBackground } from "./components/layout/AIInsight";
 import CookieConsent from "./components/ui/CookieConsent";
 import { getConsent } from "./lib/consent";
@@ -154,6 +155,7 @@ function App() {
                     <ToastProvider>
                         <BrowserRouter>
                                 <RouteTracker />
+                                <ReturnAfterLogin />
                                 <AnalyticsGate />
                                 <PageBackground>
                                 <div className="flex flex-col h-screen bg-base relative text-primary">
