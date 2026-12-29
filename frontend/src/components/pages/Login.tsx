@@ -2,9 +2,8 @@ import { useState } from 'react';
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { GOOGLE_AUTH_URL, rememberReturnPath } from '../layout/ReturnAfterLogin';
 import { useAuth } from '../../context/AuthContext';
-import { Activity, AlertCircle, ArrowLeft, Briefcase, Eye, Loader2, ShieldCheck, Sparkles } from 'lucide-react';
+import { Activity, AlertCircle, MoveLeft, Briefcase, Eye, Loader2, ShieldCheck, Sparkles } from 'lucide-react';
 import { Logo } from '../ui/Logo';
-import { isMarketOpen } from '../../lib/utils';
 
 const ERRORS: Record<string, string> = {
     oauth: 'Google sign-in didn\u2019t complete. Please try again.',
@@ -31,7 +30,6 @@ export const Login = () => {
     const location = useLocation();
     const [params] = useSearchParams();
     const [redirecting, setRedirecting] = useState(false);
-    const marketOpen = isMarketOpen();
     const from: string = location.state?.from?.pathname || '/';
     const errorKey = params.get('error');
     const error = errorKey !== null ? (ERRORS[errorKey] ?? ERRORS.oauth) : null;
@@ -79,18 +77,10 @@ export const Login = () => {
                             </li>
                         ))}
                     </ul>
-                    <div className="space-y-3 border-t border-border-light pt-5 text-[10px] font-mono uppercase tracking-widest text-muted">
+                    <div className="border-t border-border-light pt-5 text-[10px] font-mono uppercase tracking-widest text-muted">
                         <div className="flex items-center gap-2">
                             <Activity className="h-3 w-3 text-accent" /> Real-time data during market hours
                         </div>
-                        <nav className="flex items-center gap-4">
-                            <Link to="/status" className="inline-flex items-center gap-1.5 transition-colors hover:text-primary">
-                                <span className={`h-1.5 w-1.5 rounded-full ${marketOpen ? 'bg-positive animate-pulse' : 'bg-muted'}`} />
-                                Market status <span className={marketOpen ? 'text-positive' : ''}>{marketOpen ? 'Open' : 'Closed'}</span>
-                            </Link>
-                            <Link to="/learn" className="transition-colors hover:text-primary">Learn</Link>
-                            <Link to="/contact" className="transition-colors hover:text-primary">Contact</Link>
-                        </nav>
                     </div>
                 </aside>
 
@@ -123,14 +113,14 @@ export const Login = () => {
                         <span>{redirecting ? 'Redirecting to Google\u2026' : 'Continue with Google'}</span>
                     </button>
 
-                    <div className="mt-6 flex items-center gap-2 text-[11px] text-muted">
-                        <ShieldCheck className="h-3.5 w-3.5 flex-shrink-0 text-positive" />
+                    <div className="mt-6 flex items-center gap-2 text-[12.5px] text-muted">
+                        <ShieldCheck className="h-4 w-4 flex-shrink-0 text-positive" />
                         We only read your name and email. We never post or see your password.
                     </div>
 
-                    <div className="mt-10 flex flex-col-reverse gap-4 border-t border-border-light pt-6 sm:flex-row sm:items-center sm:justify-between">
-                        <Link to="/" className="inline-flex items-center gap-1.5 text-[12px] text-muted transition-colors hover:text-primary">
-                            <ArrowLeft className="h-3.5 w-3.5" /> Keep browsing without an account
+                    <div className="mt-10 flex flex-col items-start gap-3 border-t border-border-light pt-6">
+                        <Link to="/" className="inline-flex items-center gap-2 text-[12px] text-muted transition-colors hover:text-primary">
+                            <MoveLeft className="h-5 w-6" /> Keep browsing without an account
                         </Link>
                         <p className="text-[11px] text-muted">
                             By continuing you agree to the{' '}

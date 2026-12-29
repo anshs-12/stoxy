@@ -16,25 +16,6 @@ const tones = {
   play:   { hover: 'group-hover:text-play',   active: 'bg-play/10 text-play',     bar: 'bg-play',   icon: 'text-play' },
 };
 
-const TYPE_MS = 35;
-
-/** On hover the label is "typed" over in colour, one letter at a time, with a caret at the end. */
-const TypeText = ({ text, hoverClass, caretClass }: { text: string; hoverClass: string; caretClass: string }) => (
-  <>
-    <span className="sr-only">{text}</span>
-    {text.split('').map((ch, i) => (
-      <span key={i} aria-hidden="true" style={{ transitionDelay: `${i * TYPE_MS}ms` }}
-            className={`transition-colors duration-0 motion-reduce:!delay-0 ${hoverClass}`}>
-        {ch}
-      </span>
-    ))}
-    {hoverClass && (
-      <span aria-hidden="true" style={{ transitionDelay: `${text.length * TYPE_MS}ms`, animationDelay: `${text.length * TYPE_MS}ms` }}
-            className={`ml-px inline-block h-[1em] w-px align-[-0.1em] opacity-0 transition-opacity duration-0 group-hover:opacity-100 group-hover:animate-pulse motion-reduce:hidden ${caretClass}`} />
-    )}
-  </>
-);
-
 const groups: { title: string; tone: keyof typeof tones; items: NavItem[] }[] = [
   {
     title: 'Markets',
@@ -158,7 +139,7 @@ export const Sidebar = ({ isOpen, onClose, collapsed, onToggleCollapsed }: Sideb
                       <>
                         {isActive && <span className={`absolute left-0 top-1/2 -translate-y-1/2 h-5 w-0.5 rounded-r-full ${tone.bar}`} />}
                         <Icon className={`h-[18px] w-[18px] flex-shrink-0 transition-[color,transform] duration-200 group-hover:scale-110 motion-reduce:group-hover:scale-100 ${isActive ? tone.icon : `text-muted ${tone.hover}`}`} />
-                        <span className={`truncate ${rail}`}><TypeText text={label} hoverClass={isActive ? '' : tone.hover} caretClass={tone.bar} /></span>
+                        <span className={`truncate transition-colors ${isActive ? "" : tone.hover} ${rail}`}>{label}</span>
                         {auth && !user && <Lock className={`ml-auto h-3 w-3 text-muted/60 ${rail}`} />}
                       </>
                     )}
